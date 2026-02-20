@@ -110,6 +110,7 @@ def main() -> None:
             "--file", str(wav_path),
             "--output-vtt",
             "--max-len", "1",
+            "--split-on-word",
             "--output-file", str(raw_vtt_base),
         ], "whisper")
 
