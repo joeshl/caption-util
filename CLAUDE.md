@@ -24,6 +24,9 @@ python3 vtt_fixer.py input.vtt --max-chars 40 --max-lines 2
 # Apply word replacements (two-column CSV: original,replacement)
 python3 vtt_fixer.py input.vtt --dict replacements.csv
 
+# Also write a plain-text transcript (one sentence per line)
+python3 vtt_fixer.py input.vtt -o fixed.vtt --transcript
+
 # End-to-end from video
 python3 caption.py video.mp4 --model ~/models/ggml-large.bin
 ```
@@ -32,11 +35,12 @@ Defaults for `caption.py` can be set in `.captionrc` (INI format, `[caption]` se
 
 ```ini
 [caption]
-model = ~/models/ggml-large.bin
-whisper = whisper-cli
-max_chars = 40
-max_lines = 2
-dict = replacements.csv
+model      = ~/models/ggml-large.bin
+whisper    = whisper-cli
+max_chars  = 40
+max_lines  = 2
+dict       = replacements.csv
+transcript = false
 ```
 
 ## Architecture
@@ -49,6 +53,7 @@ raw VTT text
   → apply_replacements()   → list[WordCue]      (optional word substitutions)
   → reflow()               → list[OutputCue]    (grouped for display)
   → serialize_vtt()        → VTT string
+  → serialize_transcript() → plain-text string  (optional, one sentence per line)
 ```
 
 **Data model** (dataclasses, times in integer milliseconds throughout):
@@ -69,5 +74,10 @@ raw VTT text
 - CSV file with two columns: original term, replacement
 - Matching is case-insensitive; trailing punctuation is preserved
 - Keys are stored lower-cased; regex uses `\b` word boundaries
+
+**Transcript output (`serialize_transcript`):**
+- Iterates the `list[WordCue]` directly (before reflowing), so line breaks are independent of caption layout
+- Emits one sentence per line, breaking after any word matched by `is_sentence_end()` (`.?!`)
+- Output path is derived from the VTT output path (or input path when writing to stdout), with `.txt` extension
 
 **Timestamp handling:** `parse_ts` / `fmt_ts` convert between `HH:MM:SS.mmm` strings and integer ms. Integer arithmetic avoids float drift. Input is opened with `encoding="utf-8-sig"` to strip Windows BOM; `str.splitlines()` handles CRLF.
