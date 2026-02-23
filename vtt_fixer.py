@@ -137,36 +137,46 @@ def parse_vtt(raw: str) -> list[WordCue]:
 # Word replacements
 # ---------------------------------------------------------------------------
 
-def load_replacements(path: str) -> dict[str, str]:
+def load_replacements(path: str, case_sensitive: bool = False) -> dict[str, str]:
     """Load a two-column CSV of (original, replacement) pairs.
 
-    Keys are stored lower-cased for case-insensitive matching.
+    Keys are stored lower-cased unless case_sensitive is True.
     Lines with fewer than two columns or a blank key are silently skipped.
     """
     table: dict[str, str] = {}
     with open(path, encoding="utf-8-sig", newline="") as f:
         for row in csv.reader(f):
             if len(row) >= 2 and row[0].strip():
-                table[row[0].strip().lower()] = row[1].strip()
+                key = row[0].strip() if case_sensitive else row[0].strip().lower()
+                table[key] = row[1].strip()
     return table
 
 
-def apply_replacements(words: list[WordCue], table: dict[str, str]) -> list[WordCue]:
-    """Return a new list of WordCues with replacements applied (case-insensitive).
+def apply_replacements(
+    words: list[WordCue],
+    table: dict[str, str],
+    case_sensitive: bool = False,
+) -> list[WordCue]:
+    """Return a new list of WordCues with replacements applied.
 
+    Matching is case-insensitive by default. Pass case_sensitive=True to
+    match only the exact capitalisation in the dictionary.
     Trailing punctuation attached to a word (e.g. "sharepoint,") is preserved
     around the replacement ("SharePoint,").
     """
     if not table:
         return words
+    flags = 0 if case_sensitive else re.IGNORECASE
     pattern = re.compile(
         r"\b(" + "|".join(re.escape(k) for k in table) + r")\b",
-        re.IGNORECASE,
+        flags,
     )
+    def _replace(m: re.Match) -> str:
+        key = m.group(0) if case_sensitive else m.group(0).lower()
+        return table[key]
     result: list[WordCue] = []
     for cue in words:
-        new_text = pattern.sub(lambda m: table[m.group(0).lower()], cue.text)
-        result.append(WordCue(start_ms=cue.start_ms, end_ms=cue.end_ms, text=new_text))
+        result.append(WordCue(start_ms=cue.start_ms, end_ms=cue.end_ms, text=pattern.sub(_replace, cue.text)))
     return result
 
 
@@ -342,6 +352,12 @@ def main() -> None:
         help="Two-column CSV of word replacements (original, replacement)",
     )
     parser.add_argument(
+        "--dict-case-sensitive",
+        action="store_true",
+        default=False,
+        help="Match dictionary entries case-sensitively (default: case-insensitive)",
+    )
+    parser.add_argument(
         "--transcript",
         action="store_true",
         default=False,
@@ -354,7 +370,11 @@ def main() -> None:
 
     words = parse_vtt(raw)
     if args.dict:
-        words = apply_replacements(words, load_replacements(args.dict))
+        words = apply_replacements(
+            words,
+            load_replacements(args.dict, case_sensitive=args.dict_case_sensitive),
+            case_sensitive=args.dict_case_sensitive,
+        )
     cues = reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
     output = serialize_vtt(cues)
 

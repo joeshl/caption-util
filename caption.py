@@ -75,6 +75,12 @@ def main() -> None:
         help="Two-column CSV of word replacements (original, replacement)",
     )
     parser.add_argument(
+        "--dict-case-sensitive",
+        action="store_true",
+        default=cfg.get("dict_case_sensitive", "").lower() in ("1", "true", "yes"),
+        help="Match dictionary entries case-sensitively (default: case-insensitive)",
+    )
+    parser.add_argument(
         "--transcript",
         action="store_true",
         default=cfg.get("transcript", "").lower() in ("1", "true", "yes"),
@@ -137,7 +143,11 @@ def main() -> None:
         raw = raw_vtt_path.read_text(encoding="utf-8-sig")
         words = vtt_fixer.parse_vtt(raw)
         if args.dict:
-            words = vtt_fixer.apply_replacements(words, vtt_fixer.load_replacements(args.dict))
+            words = vtt_fixer.apply_replacements(
+                words,
+                vtt_fixer.load_replacements(args.dict, case_sensitive=args.dict_case_sensitive),
+                case_sensitive=args.dict_case_sensitive,
+            )
         cues = vtt_fixer.reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
         output_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")
         print(f"[done] captions written to {output_path}")
