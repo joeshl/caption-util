@@ -229,7 +229,9 @@ def reflow(
     """
     Regroup word-level cues into display-quality OutputCues.
 
-    Strategy: sentence-boundary-aware greedy packing.
+    Strategy: greedy line packing up to max_lines per cue.
+    Line breaks are handled by pack_line() (hard breaks at .?!, soft breaks
+    at ,; when the line is sufficiently full).
     Avoids single-word lines wherever possible by merging orphans back onto
     the previous line with a 15% flex on max_chars.
     """
@@ -241,15 +243,6 @@ def reflow(
 
         while remaining and len(cue_lines) < max_lines:
             line_words, after = pack_line(remaining, max_chars)
-
-            # Sentence-boundary flush: if the line ends a sentence and has
-            # more than one word, close this line now.
-            if len(line_words) >= 2 and is_sentence_end(line_words[-1].text):
-                cue_lines.append(Line(words=line_words))
-                remaining = after
-                break
-
-            # Normal flush: we used up all we could fit.
             cue_lines.append(Line(words=line_words))
             remaining = after
 
