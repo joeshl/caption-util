@@ -153,10 +153,14 @@ def pack_line(words: list[WordCue], max_chars: int) -> tuple[list[WordCue], list
         return [], []
 
     taken: list[WordCue] = [words[0]]
+    if is_sentence_end(words[0].text):
+        return taken, words[1:]
     for word in words[1:]:
         candidate = " ".join(w.text for w in taken) + " " + word.text
         if len(candidate) <= max_chars:
             taken.append(word)
+            if is_sentence_end(word.text):
+                break
         else:
             break
 
@@ -166,7 +170,7 @@ def pack_line(words: list[WordCue], max_chars: int) -> tuple[list[WordCue], list
 
 def reflow(
     words: list[WordCue],
-    max_chars: int = 50,
+    max_chars: int = 40,
     max_lines: int = 2,
 ) -> list[OutputCue]:
     """
@@ -262,8 +266,8 @@ def main() -> None:
     parser.add_argument(
         "--max-chars",
         type=int,
-        default=50,
-        help="Maximum characters per line (default: 50)",
+        default=40,
+        help="Maximum characters per line (default: 40)",
     )
     parser.add_argument(
         "--max-lines",
