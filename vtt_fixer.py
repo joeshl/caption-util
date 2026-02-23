@@ -136,6 +136,9 @@ def parse_vtt(raw: str) -> list[WordCue]:
 # ---------------------------------------------------------------------------
 
 _SENT_END_RE = re.compile(r'[.?!]["\']?\)?$')
+_PAUSE_RE = re.compile(r'[,;]$')
+
+_PAUSE_THRESHOLD = 0.70  # break at a pause only when line is this full
 
 
 def is_sentence_end(word: str) -> bool:
@@ -143,11 +146,20 @@ def is_sentence_end(word: str) -> bool:
     return bool(_SENT_END_RE.search(word))
 
 
+def is_pause(word: str) -> bool:
+    """Return True if *word* ends with a comma or semicolon."""
+    return bool(_PAUSE_RE.search(word))
+
+
 def pack_line(words: list[WordCue], max_chars: int) -> tuple[list[WordCue], list[WordCue]]:
     """
     Greedily consume words from the front while the joined text fits max_chars.
     Returns (line_words, remaining_words).
     Always consumes at least one word.
+
+    Hard breaks: sentence-ending punctuation (.?!) always ends the line.
+    Soft breaks: comma/semicolon ends the line when the line is already at
+    least _PAUSE_THRESHOLD full.
     """
     if not words:
         return [], []
@@ -160,6 +172,8 @@ def pack_line(words: list[WordCue], max_chars: int) -> tuple[list[WordCue], list
         if len(candidate) <= max_chars:
             taken.append(word)
             if is_sentence_end(word.text):
+                break
+            if is_pause(word.text) and len(candidate) >= max_chars * _PAUSE_THRESHOLD:
                 break
         else:
             break
