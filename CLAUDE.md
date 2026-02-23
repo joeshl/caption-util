@@ -67,7 +67,7 @@ raw VTT text
 - Soft break — stops after a word ending with `,` or `;` when the line is ≥ 70% full (`_PAUSE_THRESHOLD`)
 
 **Key design decisions in `reflow()`:**
-- Sentence-boundary flush — when a packed line ends with `.?!` (and has ≥ 2 words) the cue closes immediately rather than waiting for `max_lines`
+- Cues fill greedily to `max_lines`; there is no early cue flush at sentence boundaries (line breaks from `pack_line()` are sufficient)
 - Orphan absorption — if the next `pack_line()` call would yield only 1 word, it is merged onto the last line of the current cue with a 15% flex allowance on `max_chars`
 
 **Word replacements (`load_replacements` / `apply_replacements`):**
