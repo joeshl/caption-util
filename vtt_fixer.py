@@ -9,6 +9,7 @@ word with precise per-word timestamps.
 from __future__ import annotations
 
 import argparse
+import csv
 import re
 import sys
 from dataclasses import dataclass, field
@@ -129,6 +130,43 @@ def parse_vtt(raw: str) -> list[WordCue]:
         i += 1
 
     return cues
+
+
+# ---------------------------------------------------------------------------
+# Word replacements
+# ---------------------------------------------------------------------------
+
+def load_replacements(path: str) -> dict[str, str]:
+    """Load a two-column CSV of (original, replacement) pairs.
+
+    Keys are stored lower-cased for case-insensitive matching.
+    Lines with fewer than two columns or a blank key are silently skipped.
+    """
+    table: dict[str, str] = {}
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for row in csv.reader(f):
+            if len(row) >= 2 and row[0].strip():
+                table[row[0].strip().lower()] = row[1].strip()
+    return table
+
+
+def apply_replacements(words: list[WordCue], table: dict[str, str]) -> list[WordCue]:
+    """Return a new list of WordCues with replacements applied (case-insensitive).
+
+    Trailing punctuation attached to a word (e.g. "sharepoint,") is preserved
+    around the replacement ("SharePoint,").
+    """
+    if not table:
+        return words
+    pattern = re.compile(
+        r"\b(" + "|".join(re.escape(k) for k in table) + r")\b",
+        re.IGNORECASE,
+    )
+    result: list[WordCue] = []
+    for cue in words:
+        new_text = pattern.sub(lambda m: table[m.group(0).lower()], cue.text)
+        result.append(WordCue(start_ms=cue.start_ms, end_ms=cue.end_ms, text=new_text))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -289,12 +327,20 @@ def main() -> None:
         default=2,
         help="Maximum lines per cue (default: 2)",
     )
+    parser.add_argument(
+        "--dict",
+        metavar="CSV",
+        default=None,
+        help="Two-column CSV of word replacements (original, replacement)",
+    )
     args = parser.parse_args()
 
     with open(args.input, encoding="utf-8-sig") as f:
         raw = f.read()
 
     words = parse_vtt(raw)
+    if args.dict:
+        words = apply_replacements(words, load_replacements(args.dict))
     cues = reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
     output = serialize_vtt(cues)
 

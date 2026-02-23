@@ -69,6 +69,12 @@ def main() -> None:
         help="Max lines per caption cue (default: 2)",
     )
     parser.add_argument(
+        "--dict",
+        metavar="CSV",
+        default=cfg.get("dict"),
+        help="Two-column CSV of word replacements (original, replacement)",
+    )
+    parser.add_argument(
         "--keep-tmp",
         action="store_true",
         help="Keep intermediate WAV and raw VTT files after completion",
@@ -124,6 +130,8 @@ def main() -> None:
         print("[vtt_fixer] reflowing cues…", flush=True)
         raw = raw_vtt_path.read_text(encoding="utf-8-sig")
         words = vtt_fixer.parse_vtt(raw)
+        if args.dict:
+            words = vtt_fixer.apply_replacements(words, vtt_fixer.load_replacements(args.dict))
         cues = vtt_fixer.reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
         output_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")
 
