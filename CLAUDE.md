@@ -39,8 +39,9 @@ model      = ~/models/ggml-large.bin
 whisper    = whisper-cli
 max_chars  = 40
 max_lines  = 2
-dict       = replacements.csv
-transcript = false
+dict                = replacements.csv
+dict_case_sensitive = false
+transcript          = false
 ```
 
 ## Architecture
@@ -72,8 +73,9 @@ raw VTT text
 
 **Word replacements (`load_replacements` / `apply_replacements`):**
 - CSV file with two columns: original term, replacement
-- Matching is case-insensitive; trailing punctuation is preserved
-- Keys are stored lower-cased; regex uses `\b` word boundaries
+- Matching is case-insensitive by default; pass `case_sensitive=True` to match exact capitalisation
+- Keys are stored lower-cased in case-insensitive mode, as-is in case-sensitive mode
+- Regex uses `\b` word boundaries; trailing punctuation on matched words is preserved
 
 **Transcript output (`serialize_transcript`):**
 - Iterates the `list[WordCue]` directly (before reflowing), so line breaks are independent of caption layout
