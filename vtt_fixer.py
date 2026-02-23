@@ -13,6 +13,7 @@ import csv
 import re
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
@@ -287,6 +288,20 @@ def reflow(
 # Serializer
 # ---------------------------------------------------------------------------
 
+def serialize_transcript(words: list[WordCue]) -> str:
+    """Serialize words as a plain-text transcript, one sentence per line."""
+    lines: list[str] = []
+    current: list[str] = []
+    for word in words:
+        current.append(word.text)
+        if is_sentence_end(word.text):
+            lines.append(" ".join(current))
+            current = []
+    if current:
+        lines.append(" ".join(current))
+    return "\n".join(lines) + "\n"
+
+
 def serialize_vtt(cues: list[OutputCue]) -> str:
     """Serialize OutputCues back to WebVTT format."""
     parts = ["WEBVTT", ""]
@@ -333,6 +348,12 @@ def main() -> None:
         default=None,
         help="Two-column CSV of word replacements (original, replacement)",
     )
+    parser.add_argument(
+        "--transcript",
+        action="store_true",
+        default=False,
+        help="Also write a plain-text transcript (.txt), one sentence per line",
+    )
     args = parser.parse_args()
 
     with open(args.input, encoding="utf-8-sig") as f:
@@ -347,8 +368,14 @@ def main() -> None:
     if args.output:
         with open(args.output, "w", encoding="utf-8") as f:
             f.write(output)
+        if args.transcript:
+            txt_path = Path(args.output).with_suffix(".txt")
+            txt_path.write_text(serialize_transcript(words), encoding="utf-8")
     else:
         sys.stdout.write(output)
+        if args.transcript:
+            txt_path = Path(args.input).with_suffix(".txt")
+            txt_path.write_text(serialize_transcript(words), encoding="utf-8")
 
 
 if __name__ == "__main__":

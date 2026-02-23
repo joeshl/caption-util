@@ -75,6 +75,12 @@ def main() -> None:
         help="Two-column CSV of word replacements (original, replacement)",
     )
     parser.add_argument(
+        "--transcript",
+        action="store_true",
+        default=cfg.get("transcript", "").lower() in ("1", "true", "yes"),
+        help="Also write a plain-text transcript (.txt), one sentence per line",
+    )
+    parser.add_argument(
         "--keep-tmp",
         action="store_true",
         help="Keep intermediate WAV and raw VTT files after completion",
@@ -134,8 +140,12 @@ def main() -> None:
             words = vtt_fixer.apply_replacements(words, vtt_fixer.load_replacements(args.dict))
         cues = vtt_fixer.reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
         output_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")
-
         print(f"[done] captions written to {output_path}")
+
+        if args.transcript:
+            txt_path = output_path.with_suffix(".txt")
+            txt_path.write_text(vtt_fixer.serialize_transcript(words), encoding="utf-8")
+            print(f"[done] transcript written to {txt_path}")
 
     finally:
         if not args.keep_tmp:
