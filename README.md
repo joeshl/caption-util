@@ -95,23 +95,24 @@ pip install ctranslate2 sentencepiece transformers
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 ```
 
-**Download and convert a model** for each target language:
+**Download and convert a model** for each target language (three steps):
 
 ```bash
-# English → Spanish
+# 1. Convert model weights to ctranslate2 format
 ct2-transformers-converter \
   --model Helsinki-NLP/opus-mt-en-es \
   --output_dir ~/models/opus-mt-en-es \
   --force
 
-# English → French
-ct2-transformers-converter \
-  --model Helsinki-NLP/opus-mt-en-fr \
-  --output_dir ~/models/opus-mt-en-fr \
-  --force
+# 2. Download the sentencepiece tokenizer files (not copied by the converter)
+curl -L -o ~/models/opus-mt-en-es/source.spm \
+  "https://huggingface.co/Helsinki-NLP/opus-mt-en-es/resolve/main/source.spm"
+curl -L -o ~/models/opus-mt-en-es/target.spm \
+  "https://huggingface.co/Helsinki-NLP/opus-mt-en-es/resolve/main/target.spm"
 ```
 
-This downloads the model from HuggingFace and converts it to ctranslate2 format.
+Repeat for each language, substituting the language code (e.g. `opus-mt-en-fr`, `opus-mt-en-de`).
+
 Use `ct2-transformers-converter` (not `ct2-opus-mt-converter`) — the Helsinki-NLP
 models on HuggingFace are in MarianMT/transformers format, not the original OPUS-MT format. Browse available language pairs at [Helsinki-NLP on HuggingFace](https://huggingface.co/Helsinki-NLP) — search `opus-mt-en-XX` for the language code you want.
 
