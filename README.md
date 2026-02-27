@@ -97,17 +97,21 @@ pip install ctranslate2 sentencepiece transformers
 
 ```bash
 # English → Spanish
-ct2-opus-mt-converter \
+ct2-transformers-converter \
   --model Helsinki-NLP/opus-mt-en-es \
-  --output_dir ~/models/opus-mt-en-es
+  --output_dir ~/models/opus-mt-en-es \
+  --force
 
 # English → French
-ct2-opus-mt-converter \
+ct2-transformers-converter \
   --model Helsinki-NLP/opus-mt-en-fr \
-  --output_dir ~/models/opus-mt-en-fr
+  --output_dir ~/models/opus-mt-en-fr \
+  --force
 ```
 
-This downloads the model from HuggingFace and converts it to ctranslate2 format. Browse available language pairs at [Helsinki-NLP on HuggingFace](https://huggingface.co/Helsinki-NLP) — search `opus-mt-en-XX` for the language code you want.
+This downloads the model from HuggingFace and converts it to ctranslate2 format.
+Use `ct2-transformers-converter` (not `ct2-opus-mt-converter`) — the Helsinki-NLP
+models on HuggingFace are in MarianMT/transformers format, not the original OPUS-MT format. Browse available language pairs at [Helsinki-NLP on HuggingFace](https://huggingface.co/Helsinki-NLP) — search `opus-mt-en-XX` for the language code you want.
 
 The `{lang}` placeholder in `--translation-model` is substituted per language, so one pattern covers all targets as long as the model directories follow the `opus-mt-en-{lang}` naming convention.
 
