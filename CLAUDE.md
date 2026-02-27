@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Two Python utilities for producing display-quality WebVTT captions from video files. No third-party dependencies; requires Python 3.7+.
+Two Python utilities for producing display-quality WebVTT captions from video files. Requires Python 3.7+. No third-party dependencies for the core pipeline; translation requires `ctranslate2` and `sentencepiece`.
 
 - `vtt_fixer.py` — regroups word-level WebVTT cues (produced by `whisper.cpp --max-len 1`) into display-quality captions
 - `caption.py` — end-to-end pipeline: video → WAV (ffmpeg) → word-level VTT (whisper.cpp) → display VTT (vtt_fixer)
@@ -27,8 +27,18 @@ python3 vtt_fixer.py input.vtt --dict replacements.csv
 # Also write a plain-text transcript (one sentence per line)
 python3 vtt_fixer.py input.vtt -o fixed.vtt --transcript
 
+# Translate to Spanish and French (writes fixed.es.vtt, fixed.fr.vtt)
+python3 vtt_fixer.py input.vtt -o fixed.vtt \
+  --translate es fr \
+  --translation-model ~/models/opus-mt-en-{lang}
+
 # End-to-end from video
 python3 caption.py video.mp4 --model ~/models/ggml-large.bin
+
+# End-to-end with translation
+python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
+  --translate es fr \
+  --translation-model ~/models/opus-mt-en-{lang}
 ```
 
 Defaults for `caption.py` can be set in `.captionrc` (INI format, `[caption]` section):
@@ -42,6 +52,9 @@ max_lines  = 2
 dict                = replacements.csv
 dict_case_sensitive = false
 transcript          = false
+# translate          = es fr
+# translation_model  = ~/models/opus-mt-en-{lang}
+# source_language    = en
 ```
 
 ## Architecture
@@ -88,7 +101,7 @@ raw VTT text
 - Output path is derived from the VTT output path (or input path when writing to stdout), with `.txt` extension
 
 **Translation (`group_sentences` / `retime_words` / `load_translation_model` / `translate_words`):**
-- Uses ctranslate2 + sentencepiece; no model bundled — user must convert OPUS-MT models with `ct2-opus-mt-converter`
+- Uses ctranslate2 + sentencepiece; no model bundled — see model setup notes below
 - Model directory pattern: `--translation-model ~/models/opus-mt-en-{lang}`; `{lang}` is substituted per target language
 - OPUS-MT models are pair-specific (e.g. `opus-mt-en-es` only does EN→ES); no prefix tokens are passed to `translate_batch`
 - Sentence grouping: `group_sentences()` splits on `is_sentence_end()` boundaries; trailing fragment forms its own group
@@ -98,3 +111,27 @@ raw VTT text
 - Output paths: `_lang_output_path("output.vtt", "es")` → `output.es.vtt`; lang code inserted before final extension
 
 **Timestamp handling:** `parse_ts` / `fmt_ts` convert between `HH:MM:SS.mmm` strings and integer ms. Integer arithmetic avoids float drift. Input is opened with `encoding="utf-8-sig"` to strip Windows BOM; `str.splitlines()` handles CRLF.
+
+## Translation model setup
+
+Install deps (one-time):
+
+```bash
+pip install ctranslate2 sentencepiece transformers
+pip install torch --index-url https://download.pytorch.org/whl/cpu  # for conversion only
+```
+
+For each target language, convert the model weights then download the sentencepiece files separately (`ct2-transformers-converter` does not copy them):
+
+```bash
+ct2-transformers-converter \
+  --model Helsinki-NLP/opus-mt-en-es \
+  --output_dir ~/models/opus-mt-en-es \
+  --force
+curl -L -o ~/models/opus-mt-en-es/source.spm \
+  "https://huggingface.co/Helsinki-NLP/opus-mt-en-es/resolve/main/source.spm"
+curl -L -o ~/models/opus-mt-en-es/target.spm \
+  "https://huggingface.co/Helsinki-NLP/opus-mt-en-es/resolve/main/target.spm"
+```
+
+Use `ct2-transformers-converter` (not `ct2-opus-mt-converter`). Helsinki-NLP models on HuggingFace are in MarianMT/transformers format; `ct2-opus-mt-converter` expects the original OPUS-MT format and will fail with a `decoder.yml` error. Each model directory must contain exactly `model.bin`, `source.spm`, and `target.spm`.
