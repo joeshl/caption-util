@@ -12,6 +12,7 @@ Takes a video file and produces a polished `.vtt` caption file in one command.
 1. **ffmpeg** — converts video to 16 kHz mono WAV
 2. **whisper.cpp** — transcribes audio to word-level VTT (`--max-len 1 --split-on-word`)
 3. **vtt_fixer** — regroups word-level cues into display-quality captions
+4. **translation** *(optional)* — translates captions to one or more target languages
 
 **Requirements:**
 - Python 3.7+
@@ -24,6 +25,12 @@ Takes a video file and produces a polished `.vtt` caption file in one command.
 python3 caption.py video.mp4 --model ~/models/ggml-base.en.bin
 python3 caption.py video.mp4 --model ~/models/ggml-base.en.bin -o captions.vtt
 python3 caption.py video.mp4 --model ~/models/ggml-base.en.bin --whisper /usr/local/bin/whisper-cli
+
+# With translation
+python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
+  --translate es fr \
+  --translation-model ~/models/opus-mt-en-{lang}
+# Writes: video.es.vtt  video.fr.vtt
 ```
 
 **Options:**
@@ -35,6 +42,11 @@ python3 caption.py video.mp4 --model ~/models/ggml-base.en.bin --whisper /usr/lo
 | `-o / --output` | `<input>.vtt` | Output VTT file path |
 | `--max-chars` | `50` | Max characters per caption line |
 | `--max-lines` | `2` | Max lines per caption cue |
+| `--dict` | — | Two-column CSV of word replacements |
+| `--transcript` | off | Also write a plain-text transcript (`.txt`) |
+| `--translate` | — | Target language code(s), e.g. `es fr de` |
+| `--translation-model` | — | Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
+| `--source-language` | `en` | Source language code |
 | `--keep-tmp` | off | Keep intermediate WAV and raw VTT files |
 
 ### `vtt_fixer.py` — reflow only
@@ -45,7 +57,59 @@ If you already have a word-level VTT file from whisper.cpp, you can run the refl
 python3 vtt_fixer.py input.vtt
 python3 vtt_fixer.py input.vtt -o fixed.vtt
 python3 vtt_fixer.py input.vtt --max-chars 42 --max-lines 2
+
+# With translation
+python3 vtt_fixer.py input.vtt -o fixed.vtt \
+  --translate es fr \
+  --translation-model ~/models/opus-mt-en-{lang}
+# Writes: fixed.es.vtt  fixed.fr.vtt
 ```
+
+**Options:**
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-o / --output` | stdout | Output VTT file path |
+| `--max-chars` | `40` | Max characters per caption line |
+| `--max-lines` | `2` | Max lines per caption cue |
+| `--dict` | — | Two-column CSV of word replacements |
+| `--dict-case-sensitive` | off | Match dictionary entries case-sensitively |
+| `--transcript` | off | Also write a plain-text transcript (`.txt`) |
+| `--translate` | — | Target language code(s), e.g. `es fr de` |
+| `--translation-model` | — | Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
+| `--source-language` | `en` | Source language code |
+
+## Translation
+
+Translation uses [ctranslate2](https://github.com/OpenNMT/CTranslate2) with [Helsinki-NLP OPUS-MT](https://huggingface.co/Helsinki-NLP) models. Captions are grouped into sentences, each sentence is translated as a unit, and the translated words are retimed to span the same millisecond range as the original.
+
+A separate output file is written per target language (`output.es.vtt`, `output.fr.vtt`, etc.).
+
+### Setup (one-time)
+
+**Install Python dependencies:**
+
+```bash
+pip install ctranslate2 sentencepiece transformers
+```
+
+**Download and convert a model** for each target language:
+
+```bash
+# English → Spanish
+ct2-opus-mt-converter \
+  --model Helsinki-NLP/opus-mt-en-es \
+  --output_dir ~/models/opus-mt-en-es
+
+# English → French
+ct2-opus-mt-converter \
+  --model Helsinki-NLP/opus-mt-en-fr \
+  --output_dir ~/models/opus-mt-en-fr
+```
+
+This downloads the model from HuggingFace and converts it to ctranslate2 format. Browse available language pairs at [Helsinki-NLP on HuggingFace](https://huggingface.co/Helsinki-NLP) — search `opus-mt-en-XX` for the language code you want.
+
+The `{lang}` placeholder in `--translation-model` is substituted per language, so one pattern covers all targets as long as the model directories follow the `opus-mt-en-{lang}` naming convention.
 
 ## Configuration
 
