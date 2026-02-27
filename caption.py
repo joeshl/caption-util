@@ -163,6 +163,15 @@ def main() -> None:
                 vtt_fixer.load_replacements(args.dict, case_sensitive=args.dict_case_sensitive),
                 case_sensitive=args.dict_case_sensitive,
             )
+        # Always write the base (English) reflowed VTT
+        cues = vtt_fixer.reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
+        output_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")
+        print(f"[done] captions written to {output_path}")
+        if args.transcript:
+            txt_path = output_path.with_suffix(".txt")
+            txt_path.write_text(vtt_fixer.serialize_transcript(words), encoding="utf-8")
+            print(f"[done] transcript written to {txt_path}")
+
         if args.translate:
             base = str(output_path)
             for lang in args.translate:
@@ -181,14 +190,6 @@ def main() -> None:
                     txt_path = out_path.with_suffix(".txt")
                     txt_path.write_text(vtt_fixer.serialize_transcript(translated), encoding="utf-8")
                     print(f"[done] transcript written to {txt_path}")
-        else:
-            cues = vtt_fixer.reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
-            output_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")
-            print(f"[done] captions written to {output_path}")
-            if args.transcript:
-                txt_path = output_path.with_suffix(".txt")
-                txt_path.write_text(vtt_fixer.serialize_transcript(words), encoding="utf-8")
-                print(f"[done] transcript written to {txt_path}")
 
     finally:
         if not args.keep_tmp:

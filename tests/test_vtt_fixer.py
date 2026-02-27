@@ -631,6 +631,24 @@ class TestGroupSentences:
         assert len(groups) == 1
         assert [w.text for w in groups[0]] == ["No", "sentence", "end"]
 
+    def test_multi_word_cue_splits_at_sentence_boundary(self):
+        # A single cue whose text spans two sentences
+        cue = WordCue(0, 1000, "Hello world. How are")
+        groups = group_sentences([cue])
+        assert len(groups) == 2
+        assert [w.text for w in groups[0]] == ["Hello", "world."]
+        assert [w.text for w in groups[1]] == ["How", "are"]
+
+    def test_multi_word_cue_proportional_timestamps(self):
+        # 4 tokens, span 0→1000 → each token gets 250 ms
+        cue = WordCue(0, 1000, "Hello world. How are")
+        groups = group_sentences([cue])
+        tokens = groups[0] + groups[1]
+        assert tokens[0].start_ms == 0
+        assert tokens[0].end_ms == 250
+        assert tokens[1].start_ms == 250
+        assert tokens[1].end_ms == 500
+
 
 # ---------------------------------------------------------------------------
 # retime_words
@@ -727,9 +745,10 @@ class TestTranslateWords:
         assert "max_decoding_length" in call_kwargs
 
     def test_length_sanity_fallback(self):
-        # If decoded output is >4x source word count, fall back to originals
+        # If decoded output is >4x source *word* count, fall back to originals.
+        # Source has 2 single-token cues → src_word_count=2, threshold=8.
+        # Return 9 translated words → triggers fallback.
         words = make_words(["Hello", "world."], start_ms=0, step_ms=500)
-        # 2 source words → threshold is 8; return 9 translated words → triggers fallback
         translator, sp_source, sp_target = _make_mock_translator(
             "uno dos tres cuatro cinco seis siete ocho nueve"
         )

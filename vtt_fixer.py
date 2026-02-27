@@ -328,14 +328,34 @@ def group_sentences(words: list[WordCue]) -> list[list[WordCue]]:
 
     Trailing words after the last sentence-end form a final group.
     Returns [] for empty input.
+
+    When a cue's text contains multiple space-separated tokens (e.g. the input
+    is already-reflowed VTT rather than raw word-level VTT), each token is
+    checked individually for sentence-end markers.  Sub-tokens are assigned
+    proportionally-distributed timestamps within the parent cue's span so that
+    subsequent retiming has a sensible basis.
     """
     groups: list[list[WordCue]] = []
     current: list[WordCue] = []
-    for word in words:
-        current.append(word)
-        if is_sentence_end(word.text):
-            groups.append(current)
-            current = []
+    for cue in words:
+        sub_tokens = cue.text.split()
+        if len(sub_tokens) <= 1:
+            # Single-token cue — original behaviour
+            current.append(cue)
+            if is_sentence_end(cue.text):
+                groups.append(current)
+                current = []
+        else:
+            # Multi-token cue: distribute timestamps and check each token
+            n = len(sub_tokens)
+            span = cue.end_ms - cue.start_ms
+            for j, tok in enumerate(sub_tokens):
+                sub_start = cue.start_ms + int(span * j / n)
+                sub_end = cue.start_ms + int(span * (j + 1) / n)
+                current.append(WordCue(sub_start, sub_end, tok))
+                if is_sentence_end(tok):
+                    groups.append(current)
+                    current = []
     if current:
         groups.append(current)
     return groups
@@ -439,10 +459,25 @@ def translate_words(words, translator, sp_source, sp_target,
         if not tgt_words:
             output.extend(sentence)
             continue
-        # Guard against repetition loops that survive the decoder constraints
-        if len(tgt_words) > len(sentence) * 4:
-            output.extend(sentence)
-            continue
+        # Guard against repetition loops that survive the decoder constraints.
+        # Compare against total source *word* count, not cue count, so the
+        # check is valid whether the input is word-level or reflowed VTT.
+        src_word_count = sum(len(w.text.split()) for w in sentence)
+        if len(tgt_words) > src_word_count * 4:
+            # Translation is looping. Attempt to salvage by truncating at the
+            # first sentence-ending token within a 3× word budget.  If no
+            # clean sentence end is found within budget, fall back to source.
+            budget = src_word_count * 3
+            salvaged: list[str] = []
+            for w in tgt_words[:budget]:
+                salvaged.append(w)
+                if is_sentence_end(w):
+                    break
+            if salvaged and is_sentence_end(salvaged[-1]):
+                tgt_words = salvaged
+            else:
+                output.extend(sentence)
+                continue
         output.extend(retime_words(tgt_words, sentence[0].start_ms, sentence[-1].end_ms))
     return output
 
@@ -525,6 +560,13 @@ def main() -> None:
     if args.translate:
         # one output file per language; cannot use stdout with multiple outputs
         base = args.output if args.output else args.input
+        # Also write the base (English) reflowed VTT when -o is given
+        if args.output:
+            en_cues = reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
+            Path(args.output).write_text(serialize_vtt(en_cues), encoding="utf-8")
+            if args.transcript:
+                Path(args.output).with_suffix(".txt").write_text(
+                    serialize_transcript(words), encoding="utf-8")
         for lang in args.translate:
             model_path = str(Path(args.translation_model.format(lang=lang)).expanduser())
             translator, sp_source, sp_target = load_translation_model(model_path)
