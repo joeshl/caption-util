@@ -91,6 +91,8 @@ A separate output file is written per target language (`output.es.vtt`, `output.
 
 ```bash
 pip install ctranslate2 sentencepiece transformers
+# PyTorch is required by ct2-transformers-converter (conversion only; not needed at runtime)
+pip install torch --index-url https://download.pytorch.org/whl/cpu
 ```
 
 **Download and convert a model** for each target language:
