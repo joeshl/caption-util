@@ -1,0 +1,594 @@
+"""
+test_vtt_fixer.py — pytest suite for vtt_fixer.py post-processing logic.
+
+All tests are self-contained; no external files required except for the
+load_replacements tests which use pytest's tmp_path fixture.
+"""
+
+import pytest
+from vtt_fixer import (
+    WordCue, parse_ts, fmt_ts, parse_vtt,
+    load_replacements, apply_replacements,
+    is_sentence_end, is_pause,
+    pack_line, reflow,
+    serialize_vtt, serialize_transcript,
+)
+
+
+def make_words(texts, start_ms=0, step_ms=500):
+    return [
+        WordCue(start_ms + i * step_ms, start_ms + (i + 1) * step_ms - 1, t)
+        for i, t in enumerate(texts)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Timestamp helpers
+# ---------------------------------------------------------------------------
+
+class TestParseTs:
+    def test_zero(self):
+        assert parse_ts("00:00:00.000") == 0
+
+    def test_seconds_only(self):
+        assert parse_ts("00:00:01.000") == 1000
+
+    def test_minutes(self):
+        assert parse_ts("00:01:00.000") == 60_000
+
+    def test_hours(self):
+        assert parse_ts("01:00:00.000") == 3_600_000
+
+    def test_milliseconds(self):
+        assert parse_ts("00:00:00.999") == 999
+
+    def test_combined(self):
+        assert parse_ts("01:23:45.678") == (
+            1 * 3_600_000 + 23 * 60_000 + 45 * 1000 + 678
+        )
+
+    def test_invalid_raises(self):
+        with pytest.raises(ValueError):
+            parse_ts("not-a-timestamp")
+
+    def test_invalid_empty_raises(self):
+        with pytest.raises(ValueError):
+            parse_ts("")
+
+
+class TestFmtTs:
+    def test_zero(self):
+        assert fmt_ts(0) == "00:00:00.000"
+
+    def test_seconds(self):
+        assert fmt_ts(1000) == "00:00:01.000"
+
+    def test_minutes(self):
+        assert fmt_ts(60_000) == "00:01:00.000"
+
+    def test_hours(self):
+        assert fmt_ts(3_600_000) == "01:00:00.000"
+
+    def test_milliseconds(self):
+        assert fmt_ts(999) == "00:00:00.999"
+
+    def test_combined(self):
+        assert fmt_ts(1 * 3_600_000 + 23 * 60_000 + 45 * 1000 + 678) == "01:23:45.678"
+
+    def test_leading_zero_millis(self):
+        assert fmt_ts(1001) == "00:00:01.001"
+
+
+class TestTimestampRoundtrip:
+    @pytest.mark.parametrize("ts", [
+        "00:00:00.000",
+        "00:00:01.500",
+        "00:01:30.250",
+        "01:23:45.678",
+        "10:00:00.000",
+    ])
+    def test_roundtrip(self, ts):
+        assert fmt_ts(parse_ts(ts)) == ts
+
+
+# ---------------------------------------------------------------------------
+# VTT parser
+# ---------------------------------------------------------------------------
+
+class TestParseVtt:
+    def test_basic_two_words(self):
+        raw = (
+            "WEBVTT\n\n"
+            "00:00:00.000 --> 00:00:00.499\nHello\n\n"
+            "00:00:00.500 --> 00:00:00.999\nworld.\n"
+        )
+        cues = parse_vtt(raw)
+        assert len(cues) == 2
+        assert cues[0].start_ms == 0
+        assert cues[0].end_ms == 499
+        assert cues[0].text == "Hello"
+        assert cues[1].start_ms == 500
+        assert cues[1].end_ms == 999
+        assert cues[1].text == "world."
+
+    def test_numeric_cue_ids_skipped(self):
+        raw = (
+            "WEBVTT\n\n"
+            "1\n00:00:00.000 --> 00:00:00.499\nHello\n\n"
+            "2\n00:00:00.500 --> 00:00:00.999\nworld.\n"
+        )
+        cues = parse_vtt(raw)
+        assert len(cues) == 2
+        assert cues[0].text == "Hello"
+        assert cues[1].text == "world."
+
+    def test_crlf_line_endings(self):
+        raw = "WEBVTT\r\n\r\n00:00:00.000 --> 00:00:00.499\r\nHello\r\n\r\n"
+        cues = parse_vtt(raw)
+        assert len(cues) == 1
+        assert cues[0].text == "Hello"
+
+    def test_bom_prefixed_input(self):
+        # BOM is stripped by open(..., encoding="utf-8-sig") before parse_vtt sees
+        # the string; verify parse_vtt handles a clean string (no BOM) correctly.
+        raw = "WEBVTT\n\n00:00:00.000 --> 00:00:00.499\nHello\n\n"
+        cues = parse_vtt(raw)
+        assert len(cues) == 1
+        assert cues[0].text == "Hello"
+
+    def test_empty_file(self):
+        assert parse_vtt("WEBVTT\n") == []
+
+    def test_empty_string(self):
+        assert parse_vtt("") == []
+
+
+# ---------------------------------------------------------------------------
+# is_sentence_end / is_pause
+# ---------------------------------------------------------------------------
+
+class TestIsSentenceEnd:
+    @pytest.mark.parametrize("word,expected", [
+        ("Hello.", True),
+        ("done?", True),
+        ("stop!", True),
+        ('said."', True),
+        ("done.)", True),
+        ("word", False),
+        ("comma,", False),
+        ("semi;", False),
+        ("Mr.", True),   # ends with period — counts as sentence end
+        ("", False),
+    ])
+    def test_is_sentence_end(self, word, expected):
+        assert is_sentence_end(word) == expected
+
+
+class TestIsPause:
+    @pytest.mark.parametrize("word,expected", [
+        ("however,", True),
+        ("wait;", True),
+        ("Hello.", False),
+        ("word", False),
+        ("done?", False),
+        ("", False),
+    ])
+    def test_is_pause(self, word, expected):
+        assert is_pause(word) == expected
+
+
+# ---------------------------------------------------------------------------
+# pack_line
+# ---------------------------------------------------------------------------
+
+class TestPackLine:
+    def test_empty_input(self):
+        assert pack_line([], 40) == ([], [])
+
+    def test_greedy_packing(self):
+        # 4 words fit, 5th doesn't: "one two three four" = 18 chars, "one two three four five" = 23 chars
+        # Use a max_chars that forces only 4 words
+        words = make_words(["one", "two", "three", "four", "fivefivefivefivefivefivefive"])
+        # "one two three four" = 18, "one two three four fivefivefivefivefivefivefive" = 47 > 40
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["one", "two", "three", "four"]
+        assert [w.text for w in rem] == ["fivefivefivefivefivefivefive"]
+
+    def test_hard_break_period(self):
+        words = make_words(["I", "said.", "You", "heard."])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["I", "said."]
+        assert [w.text for w in rem] == ["You", "heard."]
+
+    def test_hard_break_question_mark(self):
+        words = make_words(["Are", "you", "ready?", "Let", "us", "go."])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["Are", "you", "ready?"]
+        assert [w.text for w in rem] == ["Let", "us", "go."]
+
+    def test_hard_break_exclamation(self):
+        words = make_words(["Stop!", "Now."])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["Stop!"]
+        assert [w.text for w in rem] == ["Now."]
+
+    def test_hard_break_first_word_is_sentence_end(self):
+        words = make_words(["Done.", "Next"])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["Done."]
+        assert [w.text for w in rem] == ["Next"]
+
+    def test_oversized_single_word_always_taken(self):
+        words = make_words(["supercalifragilisticexpialidocious"])
+        taken, rem = pack_line(words, 10)
+        assert len(taken) == 1
+        assert rem == []
+
+    def test_soft_break_fires_above_threshold(self):
+        # "They are working on their project," = 34 chars, 34/40 = 0.85 >= 0.70
+        words = make_words(["They", "are", "working", "on", "their", "project,", "more", "words"])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["They", "are", "working", "on", "their", "project,"]
+        assert [w.text for w in rem] == ["more", "words"]
+
+    def test_soft_break_fires_exactly_at_threshold(self):
+        # "One two three four five six," = 28 chars, 28/40 = 0.70 >= 0.70
+        words = make_words(["One", "two", "three", "four", "five", "six,", "extra"])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["One", "two", "three", "four", "five", "six,"]
+        assert [w.text for w in rem] == ["extra"]
+
+    def test_soft_break_does_not_fire_below_threshold(self):
+        # "ab two three four five six," = 27 chars, 27/40 = 0.675 < 0.70
+        # Full line: "ab two three four five six, extra" = 33 chars <= 40, all taken
+        words = make_words(["ab", "two", "three", "four", "five", "six,", "extra"])
+        taken, rem = pack_line(words, 40)
+        assert len(taken) == 7
+        assert rem == []
+
+    def test_semicolon_triggers_soft_break_above_threshold(self):
+        # Same as comma test but with semicolon
+        words = make_words(["They", "are", "working", "on", "their", "project;", "more", "words"])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["They", "are", "working", "on", "their", "project;"]
+        assert [w.text for w in rem] == ["more", "words"]
+
+    def test_single_word_no_punctuation(self):
+        words = make_words(["Hello"])
+        taken, rem = pack_line(words, 40)
+        assert len(taken) == 1
+        assert rem == []
+
+    def test_all_words_fit(self):
+        words = make_words(["Hi", "there"])
+        taken, rem = pack_line(words, 40)
+        assert len(taken) == 2
+        assert rem == []
+
+
+# ---------------------------------------------------------------------------
+# reflow
+# ---------------------------------------------------------------------------
+
+class TestReflow:
+    def test_empty_input(self):
+        assert reflow([], max_chars=40, max_lines=2) == []
+
+    def test_basic_grouping(self):
+        words = make_words(["Hello", "world.", "How", "are", "you?"])
+        cues = reflow(words, max_chars=40, max_lines=2)
+        assert len(cues) == 1
+        assert cues[0].lines[0].text == "Hello world."
+        assert cues[0].lines[1].text == "How are you?"
+
+    def test_max_lines_1_each_sentence_own_cue(self):
+        words = make_words(["Hello", "world.", "How", "are", "you?"])
+        cues = reflow(words, max_chars=40, max_lines=1)
+        # "Hello world." is one line, "How are you?" is next
+        assert len(cues) == 2
+        assert cues[0].lines[0].text == "Hello world."
+        assert cues[1].lines[0].text == "How are you?"
+
+    def test_no_early_cue_flush_at_sentence_boundary(self):
+        # "First sentence." and "Second sentence." both fit in 2 lines;
+        # "Third" is an orphan absorbed onto "Second sentence."
+        words = make_words(["First", "sentence.", "Second", "sentence.", "Third"])
+        cues = reflow(words, max_chars=40, max_lines=2)
+        assert len(cues) == 1
+        line_texts = [l.text for l in cues[0].lines]
+        assert "First sentence." in line_texts
+
+    def test_orphan_absorption_absorbed(self):
+        # max_chars=20, flex=int(20*1.15)=23
+        # "alpha beta gamma delta" = 22 chars (fits in first pass)
+        # "delta superlongwordhere" = 23 chars == flex → absorbed
+        words = make_words(["alpha", "beta", "gamma", "delta", "superlongwordhere"])
+        cues = reflow(words, max_chars=20, max_lines=2)
+        assert len(cues) == 1
+        assert cues[0].lines[-1].text == "delta superlongwordhere"
+
+    def test_orphan_absorption_rejected(self):
+        # "delta superlongwordherex" = 24 chars > flex=23 → NOT absorbed
+        words = make_words(["alpha", "beta", "gamma", "delta", "superlongwordherex"])
+        cues = reflow(words, max_chars=20, max_lines=2)
+        assert len(cues) == 2
+        assert cues[0].lines[-1].text == "delta"
+        assert cues[1].lines[0].text == "superlongwordherex"
+
+    def test_timing_single_cue(self):
+        words = make_words(["Hello.", "World."], start_ms=0, step_ms=500)
+        cues = reflow(words, max_chars=40, max_lines=2)
+        assert cues[0].start_ms == 0
+        assert cues[0].end_ms == 999  # last word ends at 500+499=999
+
+    def test_timing_multi_cue(self):
+        # max_lines=1, two multi-word sentences → 2 cues (next pack has >1 word,
+        # so orphan absorption doesn't fire).
+        words = make_words(["Hello", "world.", "How", "are", "you?"], start_ms=0, step_ms=500)
+        cues = reflow(words, max_chars=40, max_lines=1)
+        assert len(cues) == 2
+        assert cues[0].start_ms == 0
+        assert cues[0].end_ms == 999   # "world." ends at 1000-1=999
+        assert cues[1].start_ms == 1000
+        assert cues[1].end_ms == 2499  # "you?" ends at 5*500-1=2499
+
+    def test_many_words_multiple_cues(self):
+        # 10 words that each require their own line at max_chars=5
+        words = make_words([f"w{i}." for i in range(10)])
+        cues = reflow(words, max_chars=5, max_lines=2)
+        # 10 sentence-ending words → 10 separate lines → 5 cues of 2 lines each
+        assert len(cues) == 5
+
+
+# ---------------------------------------------------------------------------
+# apply_replacements
+# ---------------------------------------------------------------------------
+
+class TestApplyReplacements:
+    def test_basic_replacement(self):
+        words = make_words(["sharepoint"])
+        result = apply_replacements(words, {"sharepoint": "SharePoint"})
+        assert result[0].text == "SharePoint"
+
+    def test_trailing_comma_preserved(self):
+        words = make_words(["sharepoint,"])
+        result = apply_replacements(words, {"sharepoint": "SharePoint"})
+        assert result[0].text == "SharePoint,"
+
+    def test_trailing_period_preserved(self):
+        words = make_words(["onedrive."])
+        result = apply_replacements(words, {"onedrive": "OneDrive"})
+        assert result[0].text == "OneDrive."
+
+    def test_case_insensitive_uppercase(self):
+        words = make_words(["SHAREPOINT"])
+        result = apply_replacements(words, {"sharepoint": "SharePoint"}, case_sensitive=False)
+        assert result[0].text == "SharePoint"
+
+    def test_case_insensitive_mixed(self):
+        words = make_words(["SharePoint"])
+        result = apply_replacements(words, {"sharepoint": "SP"}, case_sensitive=False)
+        assert result[0].text == "SP"
+
+    def test_case_sensitive_no_match(self):
+        words = make_words(["sharepoint"])
+        result = apply_replacements(words, {"SharePoint": "SP"}, case_sensitive=True)
+        assert result[0].text == "sharepoint"
+
+    def test_case_sensitive_exact_match(self):
+        words = make_words(["SharePoint"])
+        result = apply_replacements(words, {"SharePoint": "SP"}, case_sensitive=True)
+        assert result[0].text == "SP"
+
+    def test_empty_table_returns_same_object(self):
+        words = make_words(["hello"])
+        result = apply_replacements(words, {})
+        assert result is words
+
+    def test_word_boundary_no_partial_match(self):
+        words = make_words(["sharepoints"])
+        result = apply_replacements(words, {"sharepoint": "SharePoint"})
+        assert result[0].text == "sharepoints"
+
+    def test_timestamps_preserved(self):
+        words = [WordCue(100, 200, "sharepoint")]
+        result = apply_replacements(words, {"sharepoint": "SharePoint"})
+        assert result[0].start_ms == 100
+        assert result[0].end_ms == 200
+
+    def test_unreplaced_words_unchanged(self):
+        words = make_words(["hello", "sharepoint", "world"])
+        result = apply_replacements(words, {"sharepoint": "SharePoint"})
+        assert result[0].text == "hello"
+        assert result[1].text == "SharePoint"
+        assert result[2].text == "world"
+
+
+# ---------------------------------------------------------------------------
+# load_replacements
+# ---------------------------------------------------------------------------
+
+class TestLoadReplacements:
+    def test_keys_lowercased_case_insensitive(self, tmp_path):
+        csv_file = tmp_path / "rep.csv"
+        csv_file.write_text("SharePoint,SP\nOneDrive,OD\n")
+        table = load_replacements(str(csv_file), case_sensitive=False)
+        assert "sharepoint" in table
+        assert "onedrive" in table
+        assert "SharePoint" not in table
+
+    def test_keys_preserved_case_sensitive(self, tmp_path):
+        csv_file = tmp_path / "rep.csv"
+        csv_file.write_text("SharePoint,SP\n")
+        table = load_replacements(str(csv_file), case_sensitive=True)
+        assert "SharePoint" in table
+        assert "sharepoint" not in table
+
+    def test_blank_key_rows_skipped(self, tmp_path):
+        csv_file = tmp_path / "rep.csv"
+        csv_file.write_text(",SP\nSharePoint,SP\n")
+        table = load_replacements(str(csv_file))
+        assert len(table) == 1
+
+    def test_rows_with_fewer_than_two_columns_skipped(self, tmp_path):
+        csv_file = tmp_path / "rep.csv"
+        csv_file.write_text("SharePoint\nOneDrive,OD\n")
+        table = load_replacements(str(csv_file))
+        assert len(table) == 1
+        assert "onedrive" in table
+
+    def test_bom_prefixed_file(self, tmp_path):
+        csv_file = tmp_path / "rep.csv"
+        csv_file.write_bytes(b"\xef\xbb\xbfsharepoint,SharePoint\n")
+        table = load_replacements(str(csv_file))
+        assert "sharepoint" in table
+        assert "\ufeffsharepoint" not in table
+
+    def test_empty_file(self, tmp_path):
+        csv_file = tmp_path / "rep.csv"
+        csv_file.write_text("")
+        table = load_replacements(str(csv_file))
+        assert table == {}
+
+    def test_values_preserved_exactly(self, tmp_path):
+        csv_file = tmp_path / "rep.csv"
+        csv_file.write_text("sharepoint,SharePoint\n")
+        table = load_replacements(str(csv_file))
+        assert table["sharepoint"] == "SharePoint"
+
+
+# ---------------------------------------------------------------------------
+# serialize_vtt
+# ---------------------------------------------------------------------------
+
+class TestSerializeVtt:
+    def test_empty_cues(self):
+        assert serialize_vtt([]) == "WEBVTT\n"
+
+    def test_header_first_line(self):
+        words = make_words(["Hello."])
+        cues = reflow(words, max_chars=40, max_lines=2)
+        output = serialize_vtt(cues)
+        assert output.startswith("WEBVTT\n")
+
+    def test_timing_line_format(self):
+        words = make_words(["Hello."], start_ms=0, step_ms=1000)
+        cues = reflow(words, max_chars=40, max_lines=2)
+        output = serialize_vtt(cues)
+        assert "00:00:00.000 --> 00:00:00.999" in output
+
+    def test_multi_line_cue(self):
+        words = make_words(["Hello", "world.", "How", "are", "you?"])
+        cues = reflow(words, max_chars=40, max_lines=2)
+        output = serialize_vtt(cues)
+        assert "Hello world." in output
+        assert "How are you?" in output
+
+    def test_two_cues_separated_by_blank_line(self):
+        # Two multi-word sentences force two cues (next pack has >1 word so
+        # orphan absorption doesn't fire).
+        words = make_words(["Hello", "world.", "How", "are", "you?"])
+        cues = reflow(words, max_chars=40, max_lines=1)
+        assert len(cues) == 2
+        output = serialize_vtt(cues)
+        lines = output.splitlines()
+        # There should be a blank separator line between the two cues
+        assert "" in lines[2:]
+
+    def test_cue_text_present(self):
+        words = make_words(["Testing", "one", "two."])
+        cues = reflow(words, max_chars=40, max_lines=2)
+        output = serialize_vtt(cues)
+        assert "Testing one two." in output
+
+
+# ---------------------------------------------------------------------------
+# serialize_transcript
+# ---------------------------------------------------------------------------
+
+class TestSerializeTranscript:
+    def test_single_sentence(self):
+        words = make_words(["Hello", "world."])
+        assert serialize_transcript(words) == "Hello world.\n"
+
+    def test_multiple_sentences_one_per_line(self):
+        words = make_words(["Hello", "world.", "How", "are", "you?"])
+        result = serialize_transcript(words)
+        assert result == "Hello world.\nHow are you?\n"
+
+    def test_fragment_without_sentence_end_appended(self):
+        words = make_words(["Hello", "world.", "Trailing"])
+        result = serialize_transcript(words)
+        lines = result.splitlines()
+        assert lines[0] == "Hello world."
+        assert lines[1] == "Trailing"
+
+    def test_empty_words(self):
+        assert serialize_transcript([]) == "\n"
+
+    def test_question_mark_break(self):
+        words = make_words(["Really?", "Yes."])
+        result = serialize_transcript(words)
+        assert result == "Really?\nYes.\n"
+
+    def test_exclamation_break(self):
+        words = make_words(["Stop!", "Please."])
+        result = serialize_transcript(words)
+        assert result == "Stop!\nPlease.\n"
+
+    def test_ends_with_newline(self):
+        words = make_words(["Hello."])
+        assert serialize_transcript(words).endswith("\n")
+
+
+# ---------------------------------------------------------------------------
+# Integration
+# ---------------------------------------------------------------------------
+
+class TestIntegration:
+    RAW_VTT = (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:00.499\nHello\n\n"
+        "00:00:00.500 --> 00:00:00.999\nworld.\n\n"
+        "00:00:01.000 --> 00:00:01.499\nHow\n\n"
+        "00:00:01.500 --> 00:00:01.999\nare\n\n"
+        "00:00:02.000 --> 00:00:02.499\nyou?\n"
+    )
+
+    def test_roundtrip_starts_with_webvtt(self):
+        words = parse_vtt(self.RAW_VTT)
+        cues = reflow(words, max_chars=40, max_lines=2)
+        output = serialize_vtt(cues)
+        assert output.startswith("WEBVTT\n")
+
+    def test_all_input_words_in_output(self):
+        words = parse_vtt(self.RAW_VTT)
+        cues = reflow(words, max_chars=40, max_lines=2)
+        output = serialize_vtt(cues)
+        for w in ["Hello", "world.", "How", "are", "you?"]:
+            assert w in output
+
+    def test_replacement_applied_end_to_end(self):
+        raw = (
+            "WEBVTT\n\n"
+            "00:00:00.000 --> 00:00:00.499\nsharepoint\n\n"
+            "00:00:00.500 --> 00:00:00.999\nworks.\n"
+        )
+        words = parse_vtt(raw)
+        words = apply_replacements(words, {"sharepoint": "SharePoint"})
+        cues = reflow(words, max_chars=40, max_lines=2)
+        output = serialize_vtt(cues)
+        assert "SharePoint" in output
+        assert "sharepoint" not in output
+
+    def test_full_pipeline_cue_count(self):
+        words = parse_vtt(self.RAW_VTT)
+        cues = reflow(words, max_chars=40, max_lines=2)
+        # "Hello world." + "How are you?" fit in 2 lines → 1 cue
+        assert len(cues) == 1
+
+    def test_full_pipeline_timing(self):
+        words = parse_vtt(self.RAW_VTT)
+        cues = reflow(words, max_chars=40, max_lines=2)
+        assert cues[0].start_ms == 0
+        assert cues[0].end_ms == 2499
