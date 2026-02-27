@@ -407,6 +407,13 @@ def translate_words(words, translator, sp_source, sp_target,
     not forwarded to translate_batch — OPUS-MT models are pair-specific and
     require no prefix tokens.
     Falls back to original words for any sentence the model returns empty.
+
+    Decoding constraints passed to translate_batch:
+      - repetition_penalty=2.0: exponentially penalises repeated tokens
+      - no_repeat_ngram_size=4: hard-blocks any 4-token n-gram from repeating
+      - max_decoding_length: capped at max(len(tokens)*3, 50) to prevent loops
+    An additional length sanity check falls back to source words if the decoded
+    output exceeds 4× the source sentence word count.
     """
     if not words:
         return []
@@ -417,13 +424,23 @@ def translate_words(words, translator, sp_source, sp_target,
             continue
         src_text = " ".join(w.text for w in sentence)
         tokens = sp_source.Encode(src_text, out_type=str)
-        result = translator.translate_batch([tokens])
+        max_out = max(len(tokens) * 3, 50)
+        result = translator.translate_batch(
+            [tokens],
+            max_decoding_length=max_out,
+            repetition_penalty=2.0,
+            no_repeat_ngram_size=4,
+        )
         if not result or not result[0].hypotheses:
             output.extend(sentence)
             continue
         tgt_text = sp_target.Decode(result[0].hypotheses[0])
         tgt_words = tgt_text.split()
         if not tgt_words:
+            output.extend(sentence)
+            continue
+        # Guard against repetition loops that survive the decoder constraints
+        if len(tgt_words) > len(sentence) * 4:
             output.extend(sentence)
             continue
         output.extend(retime_words(tgt_words, sentence[0].start_ms, sentence[-1].end_ms))
