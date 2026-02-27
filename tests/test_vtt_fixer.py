@@ -6,12 +6,15 @@ load_replacements tests which use pytest's tmp_path fixture.
 """
 
 import pytest
+from unittest.mock import MagicMock, patch
 from vtt_fixer import (
     WordCue, parse_ts, fmt_ts, parse_vtt,
     load_replacements, apply_replacements,
     is_sentence_end, is_pause,
     pack_line, reflow,
     serialize_vtt, serialize_transcript,
+    group_sentences, retime_words, translate_words,
+    load_translation_model, _lang_output_path,
 )
 
 
@@ -592,3 +595,246 @@ class TestIntegration:
         cues = reflow(words, max_chars=40, max_lines=2)
         assert cues[0].start_ms == 0
         assert cues[0].end_ms == 2499
+
+
+# ---------------------------------------------------------------------------
+# group_sentences
+# ---------------------------------------------------------------------------
+
+class TestGroupSentences:
+    def test_empty_input(self):
+        assert group_sentences([]) == []
+
+    def test_single_sentence(self):
+        words = make_words(["Hello", "world."])
+        groups = group_sentences(words)
+        assert len(groups) == 1
+        assert [w.text for w in groups[0]] == ["Hello", "world."]
+
+    def test_two_sentences(self):
+        words = make_words(["Hello", "world.", "How", "are", "you?"])
+        groups = group_sentences(words)
+        assert len(groups) == 2
+        assert [w.text for w in groups[0]] == ["Hello", "world."]
+        assert [w.text for w in groups[1]] == ["How", "are", "you?"]
+
+    def test_trailing_fragment(self):
+        words = make_words(["Hello", "world.", "Trailing"])
+        groups = group_sentences(words)
+        assert len(groups) == 2
+        assert [w.text for w in groups[0]] == ["Hello", "world."]
+        assert [w.text for w in groups[1]] == ["Trailing"]
+
+    def test_fragment_only(self):
+        words = make_words(["No", "sentence", "end"])
+        groups = group_sentences(words)
+        assert len(groups) == 1
+        assert [w.text for w in groups[0]] == ["No", "sentence", "end"]
+
+
+# ---------------------------------------------------------------------------
+# retime_words
+# ---------------------------------------------------------------------------
+
+class TestRetimeWords:
+    def test_empty(self):
+        assert retime_words([], 0, 1000) == []
+
+    def test_single_word(self):
+        result = retime_words(["hello"], 100, 500)
+        assert len(result) == 1
+        assert result[0].start_ms == 100
+        assert result[0].end_ms == 500
+        assert result[0].text == "hello"
+
+    def test_last_word_pinned_to_end_ms(self):
+        result = retime_words(["a", "bb", "ccc"], 0, 1000)
+        assert result[-1].end_ms == 1000
+
+    def test_equal_length_words(self):
+        # "aa" "bb" "cc" — all 2 chars each, span=900ms
+        result = retime_words(["aa", "bb", "cc"], 0, 900)
+        assert result[0].start_ms == 0
+        assert result[0].end_ms == 300
+        assert result[1].start_ms == 300
+        assert result[1].end_ms == 600
+        assert result[2].start_ms == 600
+        assert result[2].end_ms == 900
+
+    def test_unequal_length_words_proportional(self):
+        # "a"=1 char, "bbb"=3 chars, total=4, span=400ms
+        # word 0: start=0, end=round(1/4*400)=100
+        # word 1: start=100, end=400 (pinned)
+        result = retime_words(["a", "bbb"], 0, 400)
+        assert result[0].start_ms == 0
+        assert result[0].end_ms == 100
+        assert result[1].start_ms == 100
+        assert result[1].end_ms == 400
+
+    def test_total_chars_zero_equal_distribution(self):
+        # all empty strings → equal distribution
+        result = retime_words(["", "", ""], 0, 300)
+        assert len(result) == 3
+        assert result[-1].end_ms == 300
+
+    def test_start_ms_equals_end_ms(self):
+        result = retime_words(["hello", "world"], 500, 500)
+        assert result[0].start_ms == 500
+        assert result[-1].end_ms == 500
+
+
+# ---------------------------------------------------------------------------
+# translate_words
+# ---------------------------------------------------------------------------
+
+def _make_mock_translator(decoded_text):
+    """Build minimal ctranslate2/sentencepiece mock objects."""
+    hypothesis = MagicMock()
+    hypothesis.hypotheses = [["tok1", "tok2"]]
+
+    translation_result = MagicMock()
+    translation_result.hypotheses = [["tok1", "tok2"]]
+
+    translator = MagicMock()
+    translator.translate_batch.return_value = [translation_result]
+
+    sp_source = MagicMock()
+    sp_source.Encode.return_value = ["src", "tokens"]
+
+    sp_target = MagicMock()
+    sp_target.Decode.return_value = decoded_text
+
+    return translator, sp_source, sp_target
+
+
+class TestTranslateWords:
+    def test_empty_input(self):
+        translator, sp_source, sp_target = _make_mock_translator("Hola mundo.")
+        assert translate_words([], translator, sp_source, sp_target) == []
+
+    def test_normal_translation(self):
+        words = make_words(["Hello", "world."], start_ms=0, step_ms=500)
+        translator, sp_source, sp_target = _make_mock_translator("Hola mundo.")
+        result = translate_words(words, translator, sp_source, sp_target)
+        assert len(result) > 0
+        texts = [w.text for w in result]
+        assert "Hola" in texts
+        assert "mundo." in texts
+
+    def test_empty_hypothesis_fallback(self):
+        words = make_words(["Hello", "world."])
+        translator = MagicMock()
+        translation_result = MagicMock()
+        translation_result.hypotheses = []
+        translator.translate_batch.return_value = [translation_result]
+        sp_source = MagicMock()
+        sp_source.Encode.return_value = ["src"]
+        sp_target = MagicMock()
+        result = translate_words(words, translator, sp_source, sp_target)
+        # Falls back to original words
+        assert [w.text for w in result] == ["Hello", "world."]
+
+    def test_whitespace_only_decoded_fallback(self):
+        words = make_words(["Hello", "world."])
+        translator, sp_source, sp_target = _make_mock_translator("   ")
+        result = translate_words(words, translator, sp_source, sp_target)
+        # tgt_words will be [] after split() → fallback to originals
+        assert [w.text for w in result] == ["Hello", "world."]
+
+    def test_multi_sentence_calls_translate_batch_twice(self):
+        words = make_words(["Hello", "world.", "How", "are", "you?"])
+        translator, sp_source, sp_target = _make_mock_translator("translated")
+        translate_words(words, translator, sp_source, sp_target)
+        assert translator.translate_batch.call_count == 2
+
+    def test_timestamp_spans_preserved(self):
+        # sentence spans 0..999; translation should retime within that range
+        words = [
+            WordCue(0, 499, "Hello"),
+            WordCue(500, 999, "world."),
+        ]
+        translator, sp_source, sp_target = _make_mock_translator("Hola mundo.")
+        result = translate_words(words, translator, sp_source, sp_target)
+        assert result[0].start_ms == 0
+        assert result[-1].end_ms == 999
+
+
+# ---------------------------------------------------------------------------
+# load_translation_model
+# ---------------------------------------------------------------------------
+
+def _mock_imports():
+    """Return a sys.modules patch dict that satisfies ctranslate2/sentencepiece imports."""
+    mock_ct2 = MagicMock()
+    mock_ct2.Translator.return_value = MagicMock()
+    mock_sp = MagicMock()
+    mock_sp.SentencePieceProcessor.return_value = MagicMock()
+    return {"ctranslate2": mock_ct2, "sentencepiece": mock_sp}
+
+
+class TestLoadTranslationModel:
+    def test_missing_model_bin(self, tmp_path):
+        (tmp_path / "source.spm").write_text("")
+        (tmp_path / "target.spm").write_text("")
+        with patch.dict("sys.modules", _mock_imports()):
+            with pytest.raises(FileNotFoundError, match="model.bin"):
+                load_translation_model(str(tmp_path))
+
+    def test_missing_source_spm(self, tmp_path):
+        (tmp_path / "model.bin").write_text("")
+        (tmp_path / "target.spm").write_text("")
+        with patch.dict("sys.modules", _mock_imports()):
+            with pytest.raises(FileNotFoundError, match="source.spm"):
+                load_translation_model(str(tmp_path))
+
+    def test_missing_target_spm(self, tmp_path):
+        (tmp_path / "model.bin").write_text("")
+        (tmp_path / "source.spm").write_text("")
+        with patch.dict("sys.modules", _mock_imports()):
+            with pytest.raises(FileNotFoundError, match="target.spm"):
+                load_translation_model(str(tmp_path))
+
+    def test_import_error_message(self, tmp_path):
+        with patch.dict("sys.modules", {"ctranslate2": None, "sentencepiece": None}):
+            with pytest.raises(ImportError, match="pip install ctranslate2 sentencepiece"):
+                load_translation_model(str(tmp_path))
+
+    def test_happy_path(self, tmp_path):
+        (tmp_path / "model.bin").write_text("")
+        (tmp_path / "source.spm").write_text("")
+        (tmp_path / "target.spm").write_text("")
+
+        mock_translator = MagicMock()
+        mock_ct2 = MagicMock()
+        mock_ct2.Translator.return_value = mock_translator
+
+        mock_sp_proc = MagicMock()
+        mock_sp = MagicMock()
+        mock_sp.SentencePieceProcessor.return_value = mock_sp_proc
+
+        with patch.dict("sys.modules", {"ctranslate2": mock_ct2, "sentencepiece": mock_sp}):
+            result = load_translation_model(str(tmp_path))
+
+        assert len(result) == 3
+        assert result[0] is mock_translator
+
+
+# ---------------------------------------------------------------------------
+# _lang_output_path
+# ---------------------------------------------------------------------------
+
+class TestLangOutputPath:
+    def test_basic_vtt(self):
+        assert _lang_output_path("output.vtt", "es").name == "output.es.vtt"
+
+    def test_different_lang(self):
+        assert _lang_output_path("output.vtt", "fr").name == "output.fr.vtt"
+
+    def test_no_extension(self):
+        result = _lang_output_path("output", "de")
+        assert result.name == "output.de"
+
+    def test_subdirectory_preserved(self):
+        result = _lang_output_path("some/dir/output.vtt", "pt")
+        assert result.parent.name == "dir"
+        assert result.name == "output.pt.vtt"

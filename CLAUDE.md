@@ -52,8 +52,13 @@ transcript          = false
 raw VTT text
   → parse_vtt()            → list[WordCue]      (one entry per input cue/word)
   → apply_replacements()   → list[WordCue]      (optional word substitutions)
-  → reflow()               → list[OutputCue]    (grouped for display)
-  → serialize_vtt()        → VTT string
+  → [for each --translate lang]:
+       translate_words()   → list[WordCue]      (sentence-level translation + retime)
+       reflow()            → list[OutputCue]    (grouped for display)
+       serialize_vtt()     → output.{lang}.vtt
+  → [no --translate]:
+       reflow()            → list[OutputCue]    (grouped for display)
+       serialize_vtt()     → VTT string
   → serialize_transcript() → plain-text string  (optional, one sentence per line)
 ```
 
@@ -81,5 +86,15 @@ raw VTT text
 - Iterates the `list[WordCue]` directly (before reflowing), so line breaks are independent of caption layout
 - Emits one sentence per line, breaking after any word matched by `is_sentence_end()` (`.?!`)
 - Output path is derived from the VTT output path (or input path when writing to stdout), with `.txt` extension
+
+**Translation (`group_sentences` / `retime_words` / `load_translation_model` / `translate_words`):**
+- Uses ctranslate2 + sentencepiece; no model bundled — user must convert OPUS-MT models with `ct2-opus-mt-converter`
+- Model directory pattern: `--translation-model ~/models/opus-mt-en-{lang}`; `{lang}` is substituted per target language
+- OPUS-MT models are pair-specific (e.g. `opus-mt-en-es` only does EN→ES); no prefix tokens are passed to `translate_batch`
+- Sentence grouping: `group_sentences()` splits on `is_sentence_end()` boundaries; trailing fragment forms its own group
+- Retiming: `retime_words()` distributes translated tokens proportionally by character count across the original sentence's ms range; last word pinned to `end_ms` exactly; falls back to equal distribution when all tokens are empty
+- Fallback: if `translate_batch` returns an empty hypothesis list or decoding yields only whitespace, the original source words are used for that sentence
+- Multi-language loop: `translate_words()` is called once per target language; the pre-translation `words` list is the shared input
+- Output paths: `_lang_output_path("output.vtt", "es")` → `output.es.vtt`; lang code inserted before final extension
 
 **Timestamp handling:** `parse_ts` / `fmt_ts` convert between `HH:MM:SS.mmm` strings and integer ms. Integer arithmetic avoids float drift. Input is opened with `encoding="utf-8-sig"` to strip Windows BOM; `str.splitlines()` handles CRLF.

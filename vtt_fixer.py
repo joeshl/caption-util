@@ -320,6 +320,123 @@ def serialize_vtt(cues: list[OutputCue]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Translation
+# ---------------------------------------------------------------------------
+
+def group_sentences(words: list[WordCue]) -> list[list[WordCue]]:
+    """Split flat word list into sentence groups at is_sentence_end() boundaries.
+
+    Trailing words after the last sentence-end form a final group.
+    Returns [] for empty input.
+    """
+    groups: list[list[WordCue]] = []
+    current: list[WordCue] = []
+    for word in words:
+        current.append(word)
+        if is_sentence_end(word.text):
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return groups
+
+
+def retime_words(word_texts: list[str], start_ms: int, end_ms: int) -> list[WordCue]:
+    """Distribute translated token strings across [start_ms, end_ms] proportionally by char count.
+
+    Last word is pinned to end_ms exactly. Falls back to equal distribution
+    when total_chars == 0.
+    """
+    if not word_texts:
+        return []
+    span = end_ms - start_ms
+    total_chars = sum(len(t) for t in word_texts)
+    result: list[WordCue] = []
+    if total_chars == 0:
+        n = len(word_texts)
+        step = span // n if n else 0
+        for i, text in enumerate(word_texts):
+            ws = start_ms + i * step
+            we = start_ms + (i + 1) * step if i < n - 1 else end_ms
+            result.append(WordCue(start_ms=ws, end_ms=we, text=text))
+        return result
+    cumulative = 0
+    for i, text in enumerate(word_texts):
+        ws = start_ms + round(cumulative / total_chars * span)
+        cumulative += len(text)
+        we = start_ms + round(cumulative / total_chars * span)
+        if i == len(word_texts) - 1:
+            we = end_ms
+        result.append(WordCue(start_ms=ws, end_ms=we, text=text))
+    return result
+
+
+def load_translation_model(model_path: str) -> tuple:
+    """Load a ctranslate2 OPUS-MT model from the given directory.
+
+    The directory must contain model.bin, source.spm, and target.spm.
+    Returns (translator, sp_source, sp_target).
+    """
+    try:
+        import ctranslate2
+        import sentencepiece
+    except ImportError as exc:
+        raise ImportError(
+            "Translation requires 'ctranslate2' and 'sentencepiece'. "
+            "Install with: pip install ctranslate2 sentencepiece"
+        ) from exc
+    model_dir = Path(model_path)
+    for required in ("model.bin", "source.spm", "target.spm"):
+        if not (model_dir / required).exists():
+            raise FileNotFoundError(f"Translation model file not found: {model_dir / required}")
+    translator = ctranslate2.Translator(str(model_dir), device="cpu")
+    sp_source = sentencepiece.SentencePieceProcessor()
+    sp_source.Load(str(model_dir / "source.spm"))
+    sp_target = sentencepiece.SentencePieceProcessor()
+    sp_target.Load(str(model_dir / "target.spm"))
+    return translator, sp_source, sp_target
+
+
+def translate_words(words, translator, sp_source, sp_target,
+                    source_language="en", target_language="es"):
+    """Translate word-level cues using a ctranslate2 OPUS-MT model.
+
+    Groups words into sentences, translates each as a unit, then retimes
+    the translated tokens to span the original sentence's millisecond range.
+    source_language and target_language are accepted for API consistency but
+    not forwarded to translate_batch — OPUS-MT models are pair-specific and
+    require no prefix tokens.
+    Falls back to original words for any sentence the model returns empty.
+    """
+    if not words:
+        return []
+    sentences = group_sentences(words)
+    output: list[WordCue] = []
+    for sentence in sentences:
+        if not sentence:
+            continue
+        src_text = " ".join(w.text for w in sentence)
+        tokens = sp_source.Encode(src_text, out_type=str)
+        result = translator.translate_batch([tokens])
+        if not result or not result[0].hypotheses:
+            output.extend(sentence)
+            continue
+        tgt_text = sp_target.Decode(result[0].hypotheses[0])
+        tgt_words = tgt_text.split()
+        if not tgt_words:
+            output.extend(sentence)
+            continue
+        output.extend(retime_words(tgt_words, sentence[0].start_ms, sentence[-1].end_ms))
+    return output
+
+
+def _lang_output_path(base: str, lang: str) -> Path:
+    """Compute the per-language output path: output.vtt → output.es.vtt."""
+    p = Path(base)
+    return p.parent / f"{p.stem}.{lang}{p.suffix}"
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -363,7 +480,20 @@ def main() -> None:
         default=False,
         help="Also write a plain-text transcript (.txt), one sentence per line",
     )
+    parser.add_argument(
+        "--translate", metavar="LANG", nargs="+", default=None,
+        help="Target language code(s) for translation (e.g. es fr). Requires --translation-model.")
+    parser.add_argument(
+        "--translation-model", metavar="PATTERN", default=None,
+        help="Path pattern for ct2-converted OPUS-MT model dir. Use {lang} as placeholder, "
+             "e.g. ~/models/opus-mt-en-{lang}. Required when --translate is set.")
+    parser.add_argument(
+        "--source-language", metavar="LANG", default="en",
+        help="Source language code for translation (default: en).")
     args = parser.parse_args()
+
+    if args.translate and not args.translation_model:
+        parser.error("--translation-model is required when --translate is set")
 
     with open(args.input, encoding="utf-8-sig") as f:
         raw = f.read()
@@ -375,20 +505,35 @@ def main() -> None:
             load_replacements(args.dict, case_sensitive=args.dict_case_sensitive),
             case_sensitive=args.dict_case_sensitive,
         )
-    cues = reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
-    output = serialize_vtt(cues)
-
-    if args.output:
-        with open(args.output, "w", encoding="utf-8") as f:
-            f.write(output)
-        if args.transcript:
-            txt_path = Path(args.output).with_suffix(".txt")
-            txt_path.write_text(serialize_transcript(words), encoding="utf-8")
+    if args.translate:
+        # one output file per language; cannot use stdout with multiple outputs
+        base = args.output if args.output else args.input
+        for lang in args.translate:
+            model_path = str(Path(args.translation_model.format(lang=lang)).expanduser())
+            translator, sp_source, sp_target = load_translation_model(model_path)
+            translated = translate_words(words, translator, sp_source, sp_target,
+                                         source_language=args.source_language,
+                                         target_language=lang)
+            cues = reflow(translated, max_chars=args.max_chars, max_lines=args.max_lines)
+            out_path = _lang_output_path(base, lang)
+            out_path.write_text(serialize_vtt(cues), encoding="utf-8")
+            if args.transcript:
+                out_path.with_suffix(".txt").write_text(
+                    serialize_transcript(translated), encoding="utf-8")
     else:
-        sys.stdout.write(output)
-        if args.transcript:
-            txt_path = Path(args.input).with_suffix(".txt")
-            txt_path.write_text(serialize_transcript(words), encoding="utf-8")
+        cues = reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
+        output = serialize_vtt(cues)
+        if args.output:
+            with open(args.output, "w", encoding="utf-8") as f:
+                f.write(output)
+            if args.transcript:
+                txt_path = Path(args.output).with_suffix(".txt")
+                txt_path.write_text(serialize_transcript(words), encoding="utf-8")
+        else:
+            sys.stdout.write(output)
+            if args.transcript:
+                txt_path = Path(args.input).with_suffix(".txt")
+                txt_path.write_text(serialize_transcript(words), encoding="utf-8")
 
 
 if __name__ == "__main__":
