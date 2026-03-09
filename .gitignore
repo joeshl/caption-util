@@ -1,2 +1,4 @@
 .captionrc
 .venv/
+.coverage
+htmlcov/
