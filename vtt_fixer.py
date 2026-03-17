@@ -187,7 +187,8 @@ def apply_replacements(
 _SENT_END_RE = re.compile(r'[.?!]["\']?\)?$')
 _PAUSE_RE = re.compile(r'[,;]$')
 
-_PAUSE_THRESHOLD = 0.70  # break at a pause only when line is this full
+_PAUSE_THRESHOLD = 0.70     # break at a pause only when line is this full
+_SENT_END_THRESHOLD = 0.50  # break at sentence end only when line is this full
 
 
 def is_sentence_end(word: str) -> bool:
@@ -206,21 +207,23 @@ def pack_line(words: list[WordCue], max_chars: int) -> tuple[list[WordCue], list
     Returns (line_words, remaining_words).
     Always consumes at least one word.
 
-    Hard breaks: sentence-ending punctuation (.?!) always ends the line.
+    Hard breaks: sentence-ending punctuation (.?!) ends the line only when the
+    candidate text is at least _SENT_END_THRESHOLD full (50%); short sentences
+    keep packing.
     Soft breaks: comma/semicolon ends the line when the line is already at
-    least _PAUSE_THRESHOLD full.
+    least _PAUSE_THRESHOLD full (70%).
     """
     if not words:
         return [], []
 
     taken: list[WordCue] = [words[0]]
-    if is_sentence_end(words[0].text):
+    if is_sentence_end(words[0].text) and len(words[0].text) >= max_chars * _SENT_END_THRESHOLD:
         return taken, words[1:]
     for word in words[1:]:
         candidate = " ".join(w.text for w in taken) + " " + word.text
         if len(candidate) <= max_chars:
             taken.append(word)
-            if is_sentence_end(word.text):
+            if is_sentence_end(word.text) and len(candidate) >= max_chars * _SENT_END_THRESHOLD:
                 break
             if is_pause(word.text) and len(candidate) >= max_chars * _PAUSE_THRESHOLD:
                 break
@@ -240,10 +243,13 @@ def reflow(
     Regroup word-level cues into display-quality OutputCues.
 
     Strategy: greedy line packing up to max_lines per cue.
-    Line breaks are handled by pack_line() (hard breaks at .?!, soft breaks
-    at ,; when the line is sufficiently full).
-    Avoids single-word lines wherever possible by merging orphans back onto
-    the previous line with a 15% flex on max_chars.
+    Line breaks are handled by pack_line() (hard breaks at .?! when >= 50%
+    full, soft breaks at ,; when >= 70% full).
+    Cues flush at sentence boundaries unless the cue is a single short line
+    (< 50% full), in which case packing continues into the next sentence.
+    Orphan avoidance: when the next pack would yield only 1 word, all words
+    in the current cue plus the orphan are redistributed across two lines of
+    roughly equal character length.
     """
     cues: list[OutputCue] = []
     remaining = list(words)
@@ -253,33 +259,40 @@ def reflow(
 
         while remaining and len(cue_lines) < max_lines:
             line_words, after = pack_line(remaining, max_chars)
-            cue_lines.append(Line(words=line_words))
+            new_line = Line(words=line_words)
+            cue_lines.append(new_line)
             remaining = after
 
-        # Handle potential single-word orphan on the next iteration boundary:
-        # if the next cue would start with exactly one word that can fit on
-        # the last line of this cue (with 15% flex), merge it in.
-        flex = int(max_chars * 1.15)
-        if remaining and len(remaining) >= 1 and cue_lines:
-            next_word = remaining[0]
-            # Check if merging would create a single-word-only next line
-            # by seeing whether the remainder after this word can pack >= 2 words
-            # or the remainder is empty.
-            after_next = remaining[1:]
-            next_would_be_orphan = (
-                not after_next  # last word overall
-                or (len(after_next) >= 1 and len(pack_line(after_next, max_chars)[0]) == 0)
-            )
+            # Flush cue at sentence end unless it's a single short line.
+            if line_words and is_sentence_end(line_words[-1].text):
+                if not (len(cue_lines) == 1 and len(new_line.text) < max_chars * 0.50):
+                    break
 
-            # If the next pack produces just 1 word, try to absorb it.
+        # Orphan balancing: if the next pack produces only 1 non-sentence-ending
+        # word, redistribute all words in this cue plus the orphan across two
+        # balanced lines. Sentence-ending single packs are complete sentences,
+        # not orphans, so they start their own cue.
+        if remaining and cue_lines and max_lines >= 2:
             next_pack, _ = pack_line(remaining, max_chars)
-            if len(next_pack) == 1:
-                last_line = cue_lines[-1]
-                candidate = last_line.text + " " + next_word.text
-                if len(candidate) <= flex:
-                    # Merge orphan onto last line
-                    last_line.words.append(next_word)
-                    remaining = after_next
+            if len(next_pack) == 1 and not is_sentence_end(next_pack[0].text):
+                all_words = [w for line in cue_lines for w in line.words] + [remaining[0]]
+                after_next = remaining[1:]
+
+                best_split = 1
+                best_diff = float('inf')
+                for i in range(1, len(all_words)):
+                    line1_text = " ".join(w.text for w in all_words[:i])
+                    line2_text = " ".join(w.text for w in all_words[i:])
+                    diff = abs(len(line1_text) - len(line2_text))
+                    if diff < best_diff:
+                        best_diff = diff
+                        best_split = i
+
+                cue_lines = [
+                    Line(words=all_words[:best_split]),
+                    Line(words=all_words[best_split:]),
+                ]
+                remaining = after_next
 
         if cue_lines:
             cues.append(OutputCue(lines=cue_lines))

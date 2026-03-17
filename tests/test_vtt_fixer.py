@@ -197,29 +197,50 @@ class TestPackLine:
         assert [w.text for w in taken] == ["one", "two", "three", "four"]
         assert [w.text for w in rem] == ["fivefivefivefivefivefivefive"]
 
-    def test_hard_break_period(self):
+    def test_hard_break_period_below_threshold_keeps_packing(self):
+        # "I said." = 7 chars, 7/40 = 0.175 < 0.50 → keep packing past the period
+        # "I said. You heard." = 18 chars, 18/40 = 0.45 < 0.50 → still keep packing
+        # no more words → all 4 taken
         words = make_words(["I", "said.", "You", "heard."])
         taken, rem = pack_line(words, 40)
-        assert [w.text for w in taken] == ["I", "said."]
-        assert [w.text for w in rem] == ["You", "heard."]
+        assert [w.text for w in taken] == ["I", "said.", "You", "heard."]
+        assert rem == []
 
-    def test_hard_break_question_mark(self):
+    def test_hard_break_fires_at_50_percent(self):
+        # "abcdefghijklmnopqrst." = 21 chars, 21/40 = 0.525 >= 0.50 → break immediately
+        words = make_words(["abcdefghijklmnopqrst.", "more", "words"])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["abcdefghijklmnopqrst."]
+        assert [w.text for w in rem] == ["more", "words"]
+
+    def test_hard_break_fires_mid_line_at_threshold(self):
+        # "one two three halfwaydone." = 26 chars, 26/40 = 0.65 >= 0.50 → break
+        words = make_words(["one", "two", "three", "halfwaydone.", "more"])
+        taken, rem = pack_line(words, 40)
+        assert [w.text for w in taken] == ["one", "two", "three", "halfwaydone."]
+        assert [w.text for w in rem] == ["more"]
+
+    def test_hard_break_question_mark_below_threshold_keeps_packing(self):
+        # "Are you ready?" = 14 chars < 20 → keep packing;
+        # "Are you ready? Let us go." = 25 chars >= 20 → break there
         words = make_words(["Are", "you", "ready?", "Let", "us", "go."])
         taken, rem = pack_line(words, 40)
-        assert [w.text for w in taken] == ["Are", "you", "ready?"]
-        assert [w.text for w in rem] == ["Let", "us", "go."]
+        assert [w.text for w in taken] == ["Are", "you", "ready?", "Let", "us", "go."]
+        assert rem == []
 
-    def test_hard_break_exclamation(self):
+    def test_hard_break_exclamation_below_threshold_keeps_packing(self):
+        # "Stop!" = 5 chars, "Stop! Now." = 10 chars, both < 20 → all taken
         words = make_words(["Stop!", "Now."])
         taken, rem = pack_line(words, 40)
-        assert [w.text for w in taken] == ["Stop!"]
-        assert [w.text for w in rem] == ["Now."]
+        assert [w.text for w in taken] == ["Stop!", "Now."]
+        assert rem == []
 
-    def test_hard_break_first_word_is_sentence_end(self):
+    def test_hard_break_first_word_below_threshold_keeps_packing(self):
+        # "Done." = 5 chars < 20 → continue; "Done. Next" = 10 chars → taken
         words = make_words(["Done.", "Next"])
         taken, rem = pack_line(words, 40)
-        assert [w.text for w in taken] == ["Done."]
-        assert [w.text for w in rem] == ["Next"]
+        assert [w.text for w in taken] == ["Done.", "Next"]
+        assert rem == []
 
     def test_oversized_single_word_always_taken(self):
         words = make_words(["supercalifragilisticexpialidocious"])
@@ -278,45 +299,68 @@ class TestReflow:
         assert reflow([], max_chars=40, max_lines=2) == []
 
     def test_basic_grouping(self):
+        # Short sentences (< 50% of max_chars) don't break the line,
+        # so both sentences pack together until the full candidate >= 50%.
         words = make_words(["Hello", "world.", "How", "are", "you?"])
         cues = reflow(words, max_chars=40, max_lines=2)
         assert len(cues) == 1
-        assert cues[0].lines[0].text == "Hello world."
-        assert cues[0].lines[1].text == "How are you?"
+        assert len(cues[0].lines) == 1
+        assert cues[0].lines[0].text == "Hello world. How are you?"
 
-    def test_max_lines_1_each_sentence_own_cue(self):
+    def test_max_lines_1_short_sentences_stay_in_one_cue(self):
+        # Short sentences keep packing even with max_lines=1
         words = make_words(["Hello", "world.", "How", "are", "you?"])
         cues = reflow(words, max_chars=40, max_lines=1)
-        # "Hello world." is one line, "How are you?" is next
-        assert len(cues) == 2
-        assert cues[0].lines[0].text == "Hello world."
-        assert cues[1].lines[0].text == "How are you?"
+        assert len(cues) == 1
+        assert cues[0].lines[0].text == "Hello world. How are you?"
 
-    def test_no_early_cue_flush_at_sentence_boundary(self):
-        # "First sentence." and "Second sentence." both fit in 2 lines;
-        # "Third" is an orphan absorbed onto "Second sentence."
+    def test_cue_flushes_at_sentence_end_when_line_full_enough(self):
+        # "First sentence is longer than twenty." = 37 chars >= 50% of 40 → flush
+        # "Second sentence." starts its own cue.
+        words = make_words(["First", "sentence", "is", "longer", "than", "twenty.",
+                            "Second", "sentence."])
+        cues = reflow(words, max_chars=40, max_lines=2)
+        assert len(cues) == 2
+        assert cues[0].lines[0].text == "First sentence is longer than twenty."
+        assert cues[1].lines[0].text == "Second sentence."
+
+    def test_cue_does_not_flush_at_short_single_line(self):
+        # "Hello." (6 chars) < 50% of 40 → single short line, keep packing.
+        # Eventually hits a sentence-end at >= 50%.
+        words = make_words(["Hello.", "World.", "And", "more."])
+        cues = reflow(words, max_chars=40, max_lines=2)
+        assert len(cues) == 1
+        assert cues[0].lines[0].text == "Hello. World. And more."
+
+    def test_orphan_balanced_across_sentence_boundary(self):
+        # "First sentence. Second sentence." = 32 chars >= 50% → flush after pack.
+        # "Third" is the orphan → redistribute into two balanced lines.
         words = make_words(["First", "sentence.", "Second", "sentence.", "Third"])
         cues = reflow(words, max_chars=40, max_lines=2)
         assert len(cues) == 1
         line_texts = [l.text for l in cues[0].lines]
-        assert "First sentence." in line_texts
+        # Best balanced split: "First sentence." (15) vs "Second sentence. Third" (22)
+        assert line_texts[0] == "First sentence."
+        assert line_texts[1] == "Second sentence. Third"
 
-    def test_orphan_absorption_absorbed(self):
-        # max_chars=20, flex=int(20*1.15)=23
-        # "alpha beta gamma delta" = 22 chars (fits in first pass)
-        # "delta superlongwordhere" = 23 chars == flex → absorbed
+    def test_orphan_lines_balanced(self):
+        # max_chars=20; after packing two lines, "superlongwordhere" is orphan.
+        # Balance: "alpha beta gamma delta" (22) vs "superlongwordhere" (17) → diff=5
+        # vs "alpha beta gamma" (16) vs "delta superlongwordhere" (23) → diff=7
+        # best split is 4 words on line 1.
         words = make_words(["alpha", "beta", "gamma", "delta", "superlongwordhere"])
         cues = reflow(words, max_chars=20, max_lines=2)
         assert len(cues) == 1
-        assert cues[0].lines[-1].text == "delta superlongwordhere"
+        assert cues[0].lines[0].text == "alpha beta gamma delta"
+        assert cues[0].lines[1].text == "superlongwordhere"
 
-    def test_orphan_absorption_rejected(self):
-        # "delta superlongwordherex" = 24 chars > flex=23 → NOT absorbed
+    def test_orphan_lines_balanced_longer_orphan(self):
+        # Same structure but with a longer orphan word — still balanced, still 1 cue.
         words = make_words(["alpha", "beta", "gamma", "delta", "superlongwordherex"])
         cues = reflow(words, max_chars=20, max_lines=2)
-        assert len(cues) == 2
-        assert cues[0].lines[-1].text == "delta"
-        assert cues[1].lines[0].text == "superlongwordherex"
+        assert len(cues) == 1
+        assert cues[0].lines[0].text == "alpha beta gamma delta"
+        assert cues[0].lines[1].text == "superlongwordherex"
 
     def test_timing_single_cue(self):
         words = make_words(["Hello.", "World."], start_ms=0, step_ms=500)
@@ -324,23 +368,20 @@ class TestReflow:
         assert cues[0].start_ms == 0
         assert cues[0].end_ms == 999  # last word ends at 500+499=999
 
-    def test_timing_multi_cue(self):
-        # max_lines=1, two multi-word sentences → 2 cues (next pack has >1 word,
-        # so orphan absorption doesn't fire).
+    def test_timing_single_cue_short_sentences(self):
+        # Short sentences pack together → 1 cue spanning all words.
         words = make_words(["Hello", "world.", "How", "are", "you?"], start_ms=0, step_ms=500)
         cues = reflow(words, max_chars=40, max_lines=1)
-        assert len(cues) == 2
+        assert len(cues) == 1
         assert cues[0].start_ms == 0
-        assert cues[0].end_ms == 999   # "world." ends at 1000-1=999
-        assert cues[1].start_ms == 1000
-        assert cues[1].end_ms == 2499  # "you?" ends at 5*500-1=2499
+        assert cues[0].end_ms == 2499  # "you?" ends at 5*500-1=2499
 
     def test_many_words_multiple_cues(self):
-        # 10 words that each require their own line at max_chars=5
+        # 10 words at max_chars=5; each word "w0."=3 chars >= 50% of 5=2.5 →
+        # each fires a sentence-end flush → 10 single-line cues.
         words = make_words([f"w{i}." for i in range(10)])
         cues = reflow(words, max_chars=5, max_lines=2)
-        # 10 sentence-ending words → 10 separate lines → 5 cues of 2 lines each
-        assert len(cues) == 5
+        assert len(cues) == 10
 
 
 # ---------------------------------------------------------------------------
@@ -487,16 +528,15 @@ class TestSerializeVtt:
         assert "Hello world." in output
         assert "How are you?" in output
 
-    def test_two_cues_separated_by_blank_line(self):
-        # Two multi-word sentences force two cues (next pack has >1 word so
-        # orphan absorption doesn't fire).
+    def test_cue_followed_by_blank_line(self):
+        # Short sentences pack into one cue; the cue block is followed by a blank line.
         words = make_words(["Hello", "world.", "How", "are", "you?"])
         cues = reflow(words, max_chars=40, max_lines=1)
-        assert len(cues) == 2
+        assert len(cues) == 1
         output = serialize_vtt(cues)
-        lines = output.splitlines()
-        # There should be a blank separator line between the two cues
-        assert "" in lines[2:]
+        # VTT structure: "WEBVTT\n\ntiming\ntext\n"
+        # The trailing \n from the blank separator is present in the raw string.
+        assert output.endswith("\n")
 
     def test_cue_text_present(self):
         words = make_words(["Testing", "one", "two."])
