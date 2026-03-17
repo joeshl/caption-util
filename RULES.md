@@ -22,6 +22,8 @@ A line ends immediately after any word that ends a sentence. Sentence-ending cha
 - Exclamation point `!`
 - Any of the above optionally followed by a closing quote (`"` or `'`) or closing parenthesis `)`
 
+If the line is less than 50% full, the period, question mark, or exclamation point is kept and packing continues.
+
 ### Soft breaks (break only when line is sufficiently full)
 A line ends at a natural pause if the line is already **70% full** (i.e., at least 28 characters for the default 40-char limit). Pause characters are:
 - Comma `,`
@@ -33,11 +35,10 @@ If the line is less than 70% full, the comma or semicolon is kept and packing co
 
 ## Cue (Caption Block) Rules
 
-- Cues are filled greedily up to the max-lines limit.
-- There is **no early cue break at sentence boundaries** — a sentence end only breaks the current line, not the cue. The next sentence continues filling the same cue until it's full.
+- Cues should break at the end of a sentence unless the cue is a single line and the length of that line is less than 50% full. In that case continue packing.
 
 ### Orphan absorption
-If the next line to be packed would contain only **1 word** (an orphan), that word is merged onto the last line of the current cue instead of starting a new cue, provided the merged line fits within **115% of the max-chars limit** (i.e., 46 characters at the default 40-char setting). This prevents awkward single-word captions.
+If the next line to be packed would contain only **1 word** (an orphan), the 2 lines of the caption cue should be split to be roughly the same length.This prevents awkward single-word captions.
 
 ---
 
