@@ -55,6 +55,7 @@ transcript          = false
 # translate          = es fr
 # translation_model  = ~/models/opus-mt-en-{lang}
 # source_language    = en
+# keep_words         = keep.txt
 ```
 
 ## Architecture

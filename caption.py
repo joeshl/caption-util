@@ -103,6 +103,13 @@ def main() -> None:
         "--source-language", metavar="LANG",
         default=cfg.get("source_language", "en"),
         help="Source language code for translation (default: en).")
+    parser.add_argument(
+        "--keep-words",
+        metavar="FILE",
+        default=cfg.get("keep_words"),
+        help="Newline-delimited list of words to keep untranslated (case-insensitive). "
+             "Only active with --translate.",
+    )
     args = parser.parse_args()
 
     if not args.model:
@@ -174,6 +181,7 @@ def main() -> None:
 
         if args.translate:
             base = str(output_path)
+            keep_words = vtt_fixer.load_keep_words(args.keep_words) if args.keep_words else None
             for lang in args.translate:
                 model_path = str(Path(args.translation_model.format(lang=lang)).expanduser())
                 print(f"[translate] loading model for {lang} from {model_path}…", flush=True)
@@ -181,7 +189,8 @@ def main() -> None:
                 print(f"[translate] translating to {lang}…", flush=True)
                 translated = vtt_fixer.translate_words(
                     words, translator, sp_source, sp_target,
-                    source_language=args.source_language, target_language=lang)
+                    source_language=args.source_language, target_language=lang,
+                    keep_words=keep_words)
                 cues = vtt_fixer.reflow(translated, max_chars=args.max_chars, max_lines=args.max_lines)
                 out_path = vtt_fixer._lang_output_path(base, lang)
                 out_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")

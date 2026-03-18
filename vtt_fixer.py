@@ -404,6 +404,105 @@ def retime_words(word_texts: list[str], start_ms: int, end_ms: int) -> list[Word
     return result
 
 
+def _word_base(text: str) -> str:
+    """Strip trailing punctuation and lowercase for keep-list lookups.
+
+    E.g. ``"OpenAI."`` → ``"openai"``, ``"Paris,"`` → ``"paris"``.
+    """
+    return re.sub(r'[.?!,;:\'")\-]+$', '', text).lower()
+
+
+def load_keep_words(path: str) -> frozenset:
+    """Load a newline-delimited file of words to keep untranslated.
+
+    Lines starting with ``#`` and blank lines are ignored.
+    All terms are lowercased for case-insensitive matching.
+    Returns a ``frozenset`` for O(1) membership testing.
+    Multi-word entries are not supported; matching is word-by-word.
+    """
+    terms: set[str] = set()
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            stripped = line.strip()
+            if stripped and not stripped.startswith('#'):
+                terms.add(stripped.lower())
+    return frozenset(terms)
+
+
+def _split_sentence_on_keep(sentence: list, keep_words: frozenset) -> list:
+    """Split a sentence into alternating translatable segments and kept WordCues.
+
+    Returns a list of items where each item is either:
+    - ``list[WordCue]`` — a run of words to be translated
+    - ``WordCue`` — a single kept word to pass through unchanged
+
+    Empty translatable runs are omitted. Caller distinguishes by
+    ``isinstance(item, WordCue)``.
+    """
+    if not sentence:
+        return []
+    result = []
+    current_run: list = []
+    for word in sentence:
+        if _word_base(word.text) in keep_words:
+            if current_run:
+                result.append(current_run)
+                current_run = []
+            result.append(word)
+        else:
+            current_run.append(word)
+    if current_run:
+        result.append(current_run)
+    return result
+
+
+def _translate_segment(segment: list, translator, sp_source, sp_target,
+                        src_word_count: int) -> list:
+    """Translate a segment of WordCues and retime the result.
+
+    Parameters
+    ----------
+    segment:
+        The ``WordCue`` list to translate.
+    src_word_count:
+        Total word count of the **containing sentence** (not just the segment),
+        so the 4× fallback threshold stays consistent when keep-words split a
+        sentence into multiple segments.
+
+    Returns ``list[WordCue]`` retimed to ``segment[0].start_ms`` /
+    ``segment[-1].end_ms``.  Falls back to the original segment words when the
+    model returns empty output or a looping translation.
+    """
+    src_text = " ".join(w.text for w in segment)
+    tokens = sp_source.Encode(src_text, out_type=str)
+    max_out = max(len(tokens) * 3, 50)
+    result = translator.translate_batch(
+        [tokens],
+        max_decoding_length=max_out,
+        repetition_penalty=2.0,
+        no_repeat_ngram_size=4,
+    )
+    if not result or not result[0].hypotheses:
+        return list(segment)
+    tgt_text = sp_target.Decode(result[0].hypotheses[0])
+    tgt_words = tgt_text.split()
+    if not tgt_words:
+        return list(segment)
+    # Guard against repetition loops that survive the decoder constraints.
+    if len(tgt_words) > src_word_count * 4:
+        budget = src_word_count * 3
+        salvaged: list[str] = []
+        for w in tgt_words[:budget]:
+            salvaged.append(w)
+            if is_sentence_end(w):
+                break
+        if salvaged and is_sentence_end(salvaged[-1]):
+            tgt_words = salvaged
+        else:
+            return list(segment)
+    return retime_words(tgt_words, segment[0].start_ms, segment[-1].end_ms)
+
+
 def load_translation_model(model_path: str) -> tuple:
     """Load a ctranslate2 OPUS-MT model from the given directory.
 
@@ -431,7 +530,8 @@ def load_translation_model(model_path: str) -> tuple:
 
 
 def translate_words(words, translator, sp_source, sp_target,
-                    source_language="en", target_language="es"):
+                    source_language="en", target_language="es",
+                    keep_words=None):
     """Translate word-level cues using a ctranslate2 OPUS-MT model.
 
     Groups words into sentences, translates each as a unit, then retimes
@@ -447,6 +547,11 @@ def translate_words(words, translator, sp_source, sp_target,
       - max_decoding_length: capped at max(len(tokens)*3, 50) to prevent loops
     An additional length sanity check falls back to source words if the decoded
     output exceeds 4× the source sentence word count.
+
+    keep_words: optional frozenset of lowercase terms to pass through
+    untranslated.  When provided, each sentence is split at kept-word
+    boundaries via _split_sentence_on_keep(); kept words retain their original
+    text and timing; surrounding runs are translated and retimed normally.
     """
     if not words:
         return []
@@ -455,43 +560,17 @@ def translate_words(words, translator, sp_source, sp_target,
     for sentence in sentences:
         if not sentence:
             continue
-        src_text = " ".join(w.text for w in sentence)
-        tokens = sp_source.Encode(src_text, out_type=str)
-        max_out = max(len(tokens) * 3, 50)
-        result = translator.translate_batch(
-            [tokens],
-            max_decoding_length=max_out,
-            repetition_penalty=2.0,
-            no_repeat_ngram_size=4,
-        )
-        if not result or not result[0].hypotheses:
-            output.extend(sentence)
-            continue
-        tgt_text = sp_target.Decode(result[0].hypotheses[0])
-        tgt_words = tgt_text.split()
-        if not tgt_words:
-            output.extend(sentence)
-            continue
-        # Guard against repetition loops that survive the decoder constraints.
-        # Compare against total source *word* count, not cue count, so the
-        # check is valid whether the input is word-level or reflowed VTT.
         src_word_count = sum(len(w.text.split()) for w in sentence)
-        if len(tgt_words) > src_word_count * 4:
-            # Translation is looping. Attempt to salvage by truncating at the
-            # first sentence-ending token within a 3× word budget.  If no
-            # clean sentence end is found within budget, fall back to source.
-            budget = src_word_count * 3
-            salvaged: list[str] = []
-            for w in tgt_words[:budget]:
-                salvaged.append(w)
-                if is_sentence_end(w):
-                    break
-            if salvaged and is_sentence_end(salvaged[-1]):
-                tgt_words = salvaged
-            else:
-                output.extend(sentence)
-                continue
-        output.extend(retime_words(tgt_words, sentence[0].start_ms, sentence[-1].end_ms))
+        if not keep_words:
+            output.extend(_translate_segment(sentence, translator, sp_source, sp_target,
+                                             src_word_count))
+        else:
+            for part in _split_sentence_on_keep(sentence, keep_words):
+                if isinstance(part, WordCue):
+                    output.append(part)
+                else:
+                    output.extend(_translate_segment(part, translator, sp_source,
+                                                     sp_target, src_word_count))
     return output
 
 
@@ -555,6 +634,11 @@ def main() -> None:
     parser.add_argument(
         "--source-language", metavar="LANG", default="en",
         help="Source language code for translation (default: en).")
+    parser.add_argument(
+        "--keep-words", metavar="FILE", default=None,
+        help="Newline-delimited list of words to keep untranslated (case-insensitive). "
+             "Only active with --translate.",
+    )
     args = parser.parse_args()
 
     if args.translate and not args.translation_model:
@@ -573,6 +657,7 @@ def main() -> None:
     if args.translate:
         # one output file per language; cannot use stdout with multiple outputs
         base = args.output if args.output else args.input
+        keep_words = load_keep_words(args.keep_words) if args.keep_words else None
         # Also write the base (English) reflowed VTT when -o is given
         if args.output:
             en_cues = reflow(words, max_chars=args.max_chars, max_lines=args.max_lines)
@@ -585,7 +670,8 @@ def main() -> None:
             translator, sp_source, sp_target = load_translation_model(model_path)
             translated = translate_words(words, translator, sp_source, sp_target,
                                          source_language=args.source_language,
-                                         target_language=lang)
+                                         target_language=lang,
+                                         keep_words=keep_words)
             cues = reflow(translated, max_chars=args.max_chars, max_lines=args.max_lines)
             out_path = _lang_output_path(base, lang)
             out_path.write_text(serialize_vtt(cues), encoding="utf-8")

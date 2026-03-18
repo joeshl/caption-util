@@ -15,6 +15,7 @@ from vtt_fixer import (
     serialize_vtt, serialize_transcript,
     group_sentences, retime_words, translate_words,
     load_translation_model, _lang_output_path,
+    _word_base, load_keep_words, _split_sentence_on_keep,
 )
 
 
@@ -927,3 +928,233 @@ class TestLangOutputPath:
         result = _lang_output_path("some/dir/output.vtt", "pt")
         assert result.parent.name == "dir"
         assert result.name == "output.pt.vtt"
+
+
+# ---------------------------------------------------------------------------
+# Keep-words helpers
+# ---------------------------------------------------------------------------
+
+class TestWordBase:
+    def test_no_punctuation_lowercases(self):
+        assert _word_base("OpenAI") == "openai"
+
+    def test_trailing_period(self):
+        assert _word_base("Paris.") == "paris"
+
+    def test_trailing_comma(self):
+        assert _word_base("London,") == "london"
+
+    def test_trailing_question_mark(self):
+        assert _word_base("really?") == "really"
+
+    def test_trailing_exclamation(self):
+        assert _word_base("wow!") == "wow"
+
+    def test_trailing_paren_dot(self):
+        assert _word_base("OpenAI).") == "openai"
+
+    def test_empty_string(self):
+        assert _word_base("") == ""
+
+    def test_already_lowercase(self):
+        assert _word_base("hello") == "hello"
+
+
+class TestLoadKeepWords:
+    def test_basic_load(self, tmp_path):
+        f = tmp_path / "keep.txt"
+        f.write_text("OpenAI\nParis\nBerlin\n")
+        result = load_keep_words(str(f))
+        assert "openai" in result
+        assert "paris" in result
+        assert "berlin" in result
+
+    def test_case_normalisation(self, tmp_path):
+        f = tmp_path / "keep.txt"
+        f.write_text("YOUTUBE\nGitHub\n")
+        result = load_keep_words(str(f))
+        assert "youtube" in result
+        assert "github" in result
+
+    def test_blank_lines_ignored(self, tmp_path):
+        f = tmp_path / "keep.txt"
+        f.write_text("OpenAI\n\n\nParis\n")
+        result = load_keep_words(str(f))
+        assert len(result) == 2
+
+    def test_comment_lines_ignored(self, tmp_path):
+        f = tmp_path / "keep.txt"
+        f.write_text("# this is a comment\nOpenAI\n# another comment\nParis\n")
+        result = load_keep_words(str(f))
+        assert len(result) == 2
+        assert "openai" in result
+        assert "paris" in result
+
+    def test_empty_file(self, tmp_path):
+        f = tmp_path / "keep.txt"
+        f.write_text("")
+        result = load_keep_words(str(f))
+        assert result == frozenset()
+
+    def test_bom_prefixed_file(self, tmp_path):
+        f = tmp_path / "keep.txt"
+        f.write_bytes(b"\xef\xbb\xbfOpenAI\nParis\n")
+        result = load_keep_words(str(f))
+        assert "openai" in result
+        assert "paris" in result
+
+    def test_returns_frozenset(self, tmp_path):
+        f = tmp_path / "keep.txt"
+        f.write_text("OpenAI\n")
+        result = load_keep_words(str(f))
+        assert isinstance(result, frozenset)
+
+
+class TestSplitSentenceOnKeep:
+    def test_no_kept_words_one_segment(self):
+        words = make_words(["Hello", "world."])
+        keep = frozenset(["paris"])
+        result = _split_sentence_on_keep(words, keep)
+        assert len(result) == 1
+        assert isinstance(result[0], list)
+        assert result[0] == words
+
+    def test_kept_word_mid_sentence(self):
+        words = make_words(["Visit", "Paris", "today."])
+        keep = frozenset(["paris"])
+        result = _split_sentence_on_keep(words, keep)
+        # [["Visit"], WordCue("Paris"), ["today."]]
+        assert len(result) == 3
+        assert isinstance(result[0], list)
+        assert isinstance(result[1], WordCue)
+        assert result[1].text == "Paris"
+        assert isinstance(result[2], list)
+
+    def test_kept_word_at_start(self):
+        words = make_words(["OpenAI", "is", "great."])
+        keep = frozenset(["openai"])
+        result = _split_sentence_on_keep(words, keep)
+        # [WordCue("OpenAI"), ["is", "great."]]
+        assert len(result) == 2
+        assert isinstance(result[0], WordCue)
+        assert result[0].text == "OpenAI"
+        assert isinstance(result[1], list)
+        assert len(result[1]) == 2
+
+    def test_kept_word_at_end(self):
+        words = make_words(["I", "love", "Paris."])
+        keep = frozenset(["paris"])
+        result = _split_sentence_on_keep(words, keep)
+        # [["I", "love"], WordCue("Paris.")]
+        assert len(result) == 2
+        assert isinstance(result[0], list)
+        assert isinstance(result[1], WordCue)
+        assert result[1].text == "Paris."
+
+    def test_consecutive_kept_words(self):
+        words = make_words(["OpenAI", "GPT", "is", "cool."])
+        keep = frozenset(["openai", "gpt"])
+        result = _split_sentence_on_keep(words, keep)
+        # [WordCue("OpenAI"), WordCue("GPT"), ["is", "cool."]]
+        assert len(result) == 3
+        assert isinstance(result[0], WordCue)
+        assert isinstance(result[1], WordCue)
+        assert isinstance(result[2], list)
+
+    def test_kept_word_with_trailing_punctuation(self):
+        words = make_words(["I", "use", "OpenAI,", "daily."])
+        keep = frozenset(["openai"])
+        result = _split_sentence_on_keep(words, keep)
+        # "OpenAI," → _word_base → "openai" → matched
+        kept = [item for item in result if isinstance(item, WordCue)]
+        assert len(kept) == 1
+        assert kept[0].text == "OpenAI,"
+
+    def test_empty_sentence(self):
+        result = _split_sentence_on_keep([], frozenset(["paris"]))
+        assert result == []
+
+
+class TestKeepWordsTranslation:
+    """Tests for translate_words with keep_words parameter."""
+
+    def test_keep_words_none_fast_path(self):
+        # With keep_words=None, translate_batch called once per sentence
+        words = make_words(["Hello", "world."])
+        translator, sp_source, sp_target = _make_mock_translator("Hola mundo.")
+        translate_words(words, translator, sp_source, sp_target, keep_words=None)
+        assert translator.translate_batch.call_count == 1
+
+    def test_kept_word_has_original_text_and_timing(self):
+        words = [
+            WordCue(0, 400, "Visit"),
+            WordCue(401, 800, "Paris"),
+            WordCue(801, 1200, "today."),
+        ]
+        keep = frozenset(["paris"])
+        translator, sp_source, sp_target = _make_mock_translator("Visita hoy.")
+        result = translate_words(words, translator, sp_source, sp_target, keep_words=keep)
+        texts = [w.text for w in result]
+        assert "Paris" in texts
+        paris_cue = next(w for w in result if w.text == "Paris")
+        assert paris_cue.start_ms == 401
+        assert paris_cue.end_ms == 800
+
+    def test_kept_word_with_punctuation_passes_through(self):
+        words = [
+            WordCue(0, 400, "I"),
+            WordCue(401, 800, "love"),
+            WordCue(801, 1200, "OpenAI."),
+        ]
+        keep = frozenset(["openai"])
+        translator, sp_source, sp_target = _make_mock_translator("me encanta.")
+        result = translate_words(words, translator, sp_source, sp_target, keep_words=keep)
+        texts = [w.text for w in result]
+        assert "OpenAI." in texts
+
+    def test_all_kept_no_translate_batch_call(self):
+        words = [WordCue(0, 500, "OpenAI"), WordCue(501, 999, "GPT.")]
+        keep = frozenset(["openai", "gpt"])
+        translator, sp_source, sp_target = _make_mock_translator("anything")
+        translate_words(words, translator, sp_source, sp_target, keep_words=keep)
+        translator.translate_batch.assert_not_called()
+
+    def test_two_non_kept_segments_translate_batch_called_twice(self):
+        # sentence: "Hello Paris world." → two translatable segments around "Paris"
+        words = [
+            WordCue(0, 300, "Hello"),
+            WordCue(301, 600, "Paris"),
+            WordCue(601, 999, "world."),
+        ]
+        keep = frozenset(["paris"])
+        translator, sp_source, sp_target = _make_mock_translator("traducido")
+        translate_words(words, translator, sp_source, sp_target, keep_words=keep)
+        assert translator.translate_batch.call_count == 2
+
+    def test_output_word_order_preserved(self):
+        # seg1 translation → kept word → seg2 translation
+        words = [
+            WordCue(0, 200, "Before"),
+            WordCue(201, 400, "KEEP"),
+            WordCue(401, 600, "after."),
+        ]
+        keep = frozenset(["keep"])
+        translator, sp_source, sp_target = _make_mock_translator("traducido")
+        result = translate_words(words, translator, sp_source, sp_target, keep_words=keep)
+        # KEEP should appear in the middle, flanked by translated words
+        texts = [w.text for w in result]
+        keep_idx = texts.index("KEEP")
+        assert keep_idx > 0
+        assert keep_idx < len(texts) - 1
+
+    def test_first_last_word_timing_spans_full_sentence(self):
+        words = [
+            WordCue(0, 300, "Hello"),
+            WordCue(301, 600, "Paris"),
+            WordCue(601, 999, "world."),
+        ]
+        keep = frozenset(["paris"])
+        translator, sp_source, sp_target = _make_mock_translator("traducido")
+        result = translate_words(words, translator, sp_source, sp_target, keep_words=keep)
+        assert result[0].start_ms == 0
+        assert result[-1].end_ms == 999
