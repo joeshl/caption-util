@@ -786,27 +786,27 @@ class TestTranslateWords:
         assert "max_decoding_length" in call_kwargs
 
     def test_length_sanity_fallback(self):
-        # If decoded output is >4x source *word* count, fall back to originals.
-        # Source has 2 single-token cues → src_word_count=2, threshold=8.
-        # Return 9 translated words → triggers fallback.
+        # If decoded output is >2x source *word* count, fall back to originals.
+        # Source has 2 single-token cues → src_word_count=2, threshold=4.
+        # Return 5 translated words → triggers fallback.
         words = make_words(["Hello", "world."], start_ms=0, step_ms=500)
         translator, sp_source, sp_target = _make_mock_translator(
-            "uno dos tres cuatro cinco seis siete ocho nueve"
+            "uno dos tres cuatro cinco"
         )
         result = translate_words(words, translator, sp_source, sp_target)
         assert [w.text for w in result] == ["Hello", "world."]
 
     def test_max_decoding_length_proportional(self):
-        # max_decoding_length should be max(len(tokens)*3, 50)
+        # max_decoding_length should be max(len(tokens)*2, 50)
         words = make_words(["Hello", "world."], start_ms=0, step_ms=500)
         translator, sp_source, sp_target = _make_mock_translator("Hola mundo.")
-        # Mock returns 2 tokens by default; max(2*3, 50) = 50
+        # Mock returns 2 tokens by default; max(2*2, 50) = 50
         translate_words(words, translator, sp_source, sp_target)
         call_kwargs = translator.translate_batch.call_args[1]
         assert call_kwargs["max_decoding_length"] == 50
 
-        # Now mock 20 tokens; max(20*3, 50) = 60
-        sp_source.Encode.return_value = ["t"] * 20
+        # Now mock 30 tokens; max(30*2, 50) = 60
+        sp_source.Encode.return_value = ["t"] * 30
         translate_words(words, translator, sp_source, sp_target)
         call_kwargs = translator.translate_batch.call_args[1]
         assert call_kwargs["max_decoding_length"] == 60

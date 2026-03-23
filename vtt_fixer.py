@@ -475,9 +475,10 @@ def _translate_segment(segment: list, translator, sp_source, sp_target,
     """
     src_text = " ".join(w.text for w in segment)
     tokens = sp_source.Encode(src_text, out_type=str)
-    max_out = max(len(tokens) * 3, 50)
+    max_out = max(len(tokens) * 2, 50)
     result = translator.translate_batch(
         [tokens],
+        beam_size=5,
         max_decoding_length=max_out,
         repetition_penalty=2.0,
         no_repeat_ngram_size=4,
@@ -489,8 +490,8 @@ def _translate_segment(segment: list, translator, sp_source, sp_target,
     if not tgt_words:
         return list(segment)
     # Guard against repetition loops that survive the decoder constraints.
-    if len(tgt_words) > src_word_count * 4:
-        budget = src_word_count * 3
+    if len(tgt_words) > src_word_count * 2:
+        budget = round(src_word_count * 1.5)
         salvaged: list[str] = []
         for w in tgt_words[:budget]:
             salvaged.append(w)
@@ -542,11 +543,12 @@ def translate_words(words, translator, sp_source, sp_target,
     Falls back to original words for any sentence the model returns empty.
 
     Decoding constraints passed to translate_batch:
+      - beam_size=5: wider beam search for higher quality translations
       - repetition_penalty=2.0: exponentially penalises repeated tokens
       - no_repeat_ngram_size=4: hard-blocks any 4-token n-gram from repeating
-      - max_decoding_length: capped at max(len(tokens)*3, 50) to prevent loops
+      - max_decoding_length: capped at max(len(tokens)*2, 50) to prevent loops
     An additional length sanity check falls back to source words if the decoded
-    output exceeds 4× the source sentence word count.
+    output exceeds 2× the source sentence word count.
 
     keep_words: optional frozenset of lowercase terms to pass through
     untranslated.  When provided, each sentence is split at kept-word
