@@ -19,6 +19,12 @@ Takes a video file and produces a polished `.vtt` caption file in one command.
 - [ffmpeg](https://ffmpeg.org/) in your `PATH`
 - [whisper.cpp](https://github.com/ggerganov/whisper.cpp) binary and a model file
 
+**Why whisper.cpp?**
+
+The pipeline depends on per-word timestamps — one VTT cue per word — which is what `vtt_fixer` uses to regroup words into well-formatted caption cues. whisper.cpp produces these via `--max-len 1 --split-on-word`, and is the fastest option available, particularly on Apple Silicon where it uses Metal GPU acceleration.
+
+The main alternative would be [`faster-whisper`](https://github.com/SYSTRAN/faster-whisper) (a Python/ctranslate2 port), which also supports word-level timestamps and would remove the need for an external binary. The trade-off is speed: on Apple Silicon, faster-whisper runs on CPU only and is noticeably slower than whisper.cpp with Metal. On other hardware the gap is smaller.
+
 ## Setup
 
 ```bash
