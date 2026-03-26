@@ -180,6 +180,11 @@ def main() -> None:
             print(f"[done] transcript written to {txt_path}")
 
         if args.translate:
+            print(
+                "WARNING: Translation support is experimental and may produce poor results. "
+                "Use with caution.",
+                file=sys.stderr,
+            )
             base = str(output_path)
             keep_words = vtt_fixer.load_keep_words(args.keep_words) if args.keep_words else None
             for lang in args.translate:

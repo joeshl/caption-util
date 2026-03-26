@@ -60,9 +60,9 @@ python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
 | `--max-lines` | `2` | Max lines per caption cue |
 | `--dict` | — | Two-column CSV of word replacements |
 | `--transcript` | off | Also write a plain-text transcript (`.txt`) |
-| `--translate` | — | Target language code(s), e.g. `es fr de` |
-| `--translation-model` | — | Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
-| `--source-language` | `en` | Source language code |
+| `--translate` | — | *(experimental)* Target language code(s), e.g. `es fr de` |
+| `--translation-model` | — | *(experimental)* Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
+| `--source-language` | `en` | *(experimental)* Source language code |
 | `--keep-tmp` | off | Keep intermediate WAV and raw VTT files |
 
 ### `vtt_fixer.py` — reflow only
@@ -91,11 +91,13 @@ python3 vtt_fixer.py input.vtt -o fixed.vtt \
 | `--dict` | — | Two-column CSV of word replacements |
 | `--dict-case-sensitive` | off | Match dictionary entries case-sensitively |
 | `--transcript` | off | Also write a plain-text transcript (`.txt`) |
-| `--translate` | — | Target language code(s), e.g. `es fr de` |
-| `--translation-model` | — | Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
-| `--source-language` | `en` | Source language code |
+| `--translate` | — | *(experimental)* Target language code(s), e.g. `es fr de` |
+| `--translation-model` | — | *(experimental)* Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
+| `--source-language` | `en` | *(experimental)* Source language code |
 
-## Translation
+## Translation *(experimental)*
+
+> **This feature is experimental.** Translation quality may be poor and output should be reviewed carefully before use. The translation pipeline is under active development and not yet recommended for production use.
 
 Translation uses [ctranslate2](https://github.com/OpenNMT/CTranslate2) with [Helsinki-NLP OPUS-MT](https://huggingface.co/Helsinki-NLP) models. Captions are grouped into sentences, each sentence is translated as a unit, and the translated words are retimed to span the same millisecond range as the original.
 

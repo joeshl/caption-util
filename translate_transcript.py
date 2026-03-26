@@ -2,6 +2,9 @@
 """
 translate_transcript.py — translate a plain-text transcript using OPUS-MT models.
 
+NOTE: This tool is experimental. Translation quality may be poor and results
+should be reviewed carefully before use.
+
 Input:  plain-text .txt file (one sentence per line, as produced by vtt_fixer --transcript)
 Output: translated .txt file per language, e.g. transcript.es.txt
 
@@ -81,6 +84,12 @@ def main() -> None:
         help="Newline-delimited list of words to keep untranslated (case-insensitive).",
     )
     args = parser.parse_args()
+
+    print(
+        "WARNING: Translation support is experimental and may produce poor results. "
+        "Use with caution.",
+        file=sys.stderr,
+    )
 
     if not args.translate:
         parser.error("--translate is required (or set 'translate' in .captionrc)")

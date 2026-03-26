@@ -657,6 +657,11 @@ def main() -> None:
             case_sensitive=args.dict_case_sensitive,
         )
     if args.translate:
+        print(
+            "WARNING: Translation support is experimental and may produce poor results. "
+            "Use with caution.",
+            file=sys.stderr,
+        )
         # one output file per language; cannot use stdout with multiple outputs
         base = args.output if args.output else args.input
         keep_words = load_keep_words(args.keep_words) if args.keep_words else None
