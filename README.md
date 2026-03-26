@@ -25,21 +25,38 @@ The pipeline depends on per-word timestamps — one VTT cue per word — which i
 
 The main alternative would be [`faster-whisper`](https://github.com/SYSTRAN/faster-whisper) (a Python/ctranslate2 port), which also supports word-level timestamps and would remove the need for an external binary. The trade-off is speed: on Apple Silicon, faster-whisper runs on CPU only and is noticeably slower than whisper.cpp with Metal. On other hardware the gap is smaller.
 
-## Setup
+## Setup (macOS)
+
+### 1. Install dependencies
+
+Install [Homebrew](https://brew.sh) if you don't have it, then install ffmpeg and whisper.cpp:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt      # translation support
-# or
-.venv/bin/pip install -r requirements-dev.txt  # translation + tests
+brew install ffmpeg whisper-cpp
 ```
 
-Then run scripts via `.venv/bin/python3 caption.py ...` or activate the environment first:
+> **Note:** `brew install whisper-cpp` installs the `whisper-cli` binary, which is what caption.py calls by default.
+
+### 2. Download a Whisper model
+
+Models live in a directory of your choice (e.g. `~/models`). Larger models are more accurate but slower. The `base.en` model is a good starting point:
 
 ```bash
-source .venv/bin/activate
-python3 caption.py video.mp4 --model ~/models/ggml-base.en.bin
+mkdir -p ~/models
+curl -L -o ~/models/ggml-base.en.bin \
+  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
 ```
+
+Other available English models: `ggml-tiny.en.bin` (~75 MB, fastest), `ggml-small.en.bin` (~466 MB), `ggml-medium.en.bin` (~1.5 GB), `ggml-large-v3-turbo.bin` (~1.5 GB, fast and accurate), `ggml-large-v3.bin` (~3 GB, most accurate). Swap the filename in the URL above.
+
+### 3. Clone this repo
+
+```bash
+git clone https://github.com/joeshl/caption-util.git
+cd caption-util
+```
+
+No additional Python packages are needed for basic captioning — Python 3 (included with macOS) is sufficient. A virtual environment is only required if you want [translation support](#translation-experimental).
 
 **Usage:**
 
@@ -111,16 +128,24 @@ A separate output file is written per target language (`output.es.vtt`, `output.
 
 ### Setup (one-time)
 
-**Install Python dependencies:**
+**Create a virtual environment and install Python dependencies:**
 
 ```bash
+python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-# For model conversion (one-time only):
+
+# Also install these for the one-time model conversion step below:
 .venv/bin/pip install transformers
 .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
 ```
 
-**Download and convert a model** for each target language (three steps):
+Then activate the environment before running scripts:
+
+```bash
+source .venv/bin/activate
+```
+
+**Download and convert a model** for each target language (two steps):
 
 ```bash
 # 1. Convert model weights to ctranslate2 format
