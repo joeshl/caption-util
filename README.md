@@ -19,6 +19,22 @@ Takes a video file and produces a polished `.vtt` caption file in one command.
 - [ffmpeg](https://ffmpeg.org/) in your `PATH`
 - [whisper.cpp](https://github.com/ggerganov/whisper.cpp) binary and a model file
 
+## Setup
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt      # translation support
+# or
+.venv/bin/pip install -r requirements-dev.txt  # translation + tests
+```
+
+Then run scripts via `.venv/bin/python3 caption.py ...` or activate the environment first:
+
+```bash
+source .venv/bin/activate
+python3 caption.py video.mp4 --model ~/models/ggml-base.en.bin
+```
+
 **Usage:**
 
 ```bash
@@ -44,9 +60,9 @@ python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
 | `--max-lines` | `2` | Max lines per caption cue |
 | `--dict` | — | Two-column CSV of word replacements |
 | `--transcript` | off | Also write a plain-text transcript (`.txt`) |
-| `--translate` | — | Target language code(s), e.g. `es fr de` |
-| `--translation-model` | — | Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
-| `--source-language` | `en` | Source language code |
+| `--translate` | — | *(experimental)* Target language code(s), e.g. `es fr de` |
+| `--translation-model` | — | *(experimental)* Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
+| `--source-language` | `en` | *(experimental)* Source language code |
 | `--keep-tmp` | off | Keep intermediate WAV and raw VTT files |
 
 ### `vtt_fixer.py` — reflow only
@@ -75,11 +91,13 @@ python3 vtt_fixer.py input.vtt -o fixed.vtt \
 | `--dict` | — | Two-column CSV of word replacements |
 | `--dict-case-sensitive` | off | Match dictionary entries case-sensitively |
 | `--transcript` | off | Also write a plain-text transcript (`.txt`) |
-| `--translate` | — | Target language code(s), e.g. `es fr de` |
-| `--translation-model` | — | Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
-| `--source-language` | `en` | Source language code |
+| `--translate` | — | *(experimental)* Target language code(s), e.g. `es fr de` |
+| `--translation-model` | — | *(experimental)* Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
+| `--source-language` | `en` | *(experimental)* Source language code |
 
-## Translation
+## Translation *(experimental)*
+
+> **This feature is experimental.** Translation quality may be poor and output should be reviewed carefully before use. The translation pipeline is under active development and not yet recommended for production use.
 
 Translation uses [ctranslate2](https://github.com/OpenNMT/CTranslate2) with [Helsinki-NLP OPUS-MT](https://huggingface.co/Helsinki-NLP) models. Captions are grouped into sentences, each sentence is translated as a unit, and the translated words are retimed to span the same millisecond range as the original.
 
@@ -90,9 +108,10 @@ A separate output file is written per target language (`output.es.vtt`, `output.
 **Install Python dependencies:**
 
 ```bash
-pip install ctranslate2 sentencepiece transformers
-# PyTorch is required by ct2-transformers-converter (conversion only; not needed at runtime)
-pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/pip install -r requirements.txt
+# For model conversion (one-time only):
+.venv/bin/pip install transformers
+.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
 ```
 
 **Download and convert a model** for each target language (three steps):

@@ -55,6 +55,7 @@ transcript          = false
 # translate          = es fr
 # translation_model  = ~/models/opus-mt-en-{lang}
 # source_language    = en
+# keep_words         = keep.txt
 ```
 
 ## Architecture
@@ -82,12 +83,12 @@ raw VTT text
 
 **Key design decisions in `pack_line()`:**
 - Greedy packing — fills to `max_chars` (default 40), always consumes ≥ 1 word
-- Hard break — stops immediately after a word ending with `.?!` (sentence end)
+- Hard break — stops after a word ending with `.?!` only when the candidate line is ≥ 50% full (`_SENT_END_THRESHOLD`); short sentences keep packing
 - Soft break — stops after a word ending with `,` or `;` when the line is ≥ 70% full (`_PAUSE_THRESHOLD`)
 
 **Key design decisions in `reflow()`:**
-- Cues fill greedily to `max_lines`; there is no early cue flush at sentence boundaries (line breaks from `pack_line()` are sufficient)
-- Orphan absorption — if the next `pack_line()` call would yield only 1 word, it is merged onto the last line of the current cue with a 15% flex allowance on `max_chars`
+- Cues flush at sentence boundaries when the completed line is ≥ 50% of `max_chars`; a single short line (< 50%) defers the flush and continues packing into the next sentence
+- Orphan balancing — if the next `pack_line()` call would yield only 1 non-sentence-ending word, all words in the current cue plus the orphan are redistributed across two lines of roughly equal character length
 
 **Word replacements (`load_replacements` / `apply_replacements`):**
 - CSV file with two columns: original term, replacement
