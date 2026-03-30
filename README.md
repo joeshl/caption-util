@@ -47,7 +47,7 @@ curl -L -o ~/models/ggml-base.en.bin \
   "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
 ```
 
-Other available English models: `ggml-tiny.en.bin` (~75 MB, fastest), `ggml-small.en.bin` (~466 MB), `ggml-medium.en.bin` (~1.5 GB), `ggml-large-v3-turbo.bin` (~1.5 GB, fast and accurate), `ggml-large-v3.bin` (~3 GB, most accurate). Swap the filename in the URL above.
+Other available English models: `ggml-tiny.en.bin` (\~75 MB, fastest), `ggml-small.en.bin` (\~466 MB), `ggml-medium.en.bin` (\~1.5 GB), `ggml-large-v3-turbo.bin` (\~1.5 GB, fast and accurate), `ggml-large-v3.bin` (\~3 GB, most accurate). Swap the filename in the URL above.
 
 ### 3. Clone this repo
 
