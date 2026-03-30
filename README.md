@@ -88,6 +88,39 @@ python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
 | `--source-language` | `en` | *(experimental)* Source language code |
 | `--keep-tmp` | off | Keep intermediate WAV and raw VTT files |
 
+### `watch.py` — watch folder
+
+Monitors a directory for new video files and captions them automatically. Runs as a long-lived process, polling at a configurable interval.
+
+```bash
+python3 watch.py ~/inbox --model ~/models/ggml-base.en.bin
+python3 watch.py ~/inbox --model ~/models/ggml-base.en.bin --output-dir ~/captions
+python3 watch.py ~/inbox --model ~/models/ggml-base.en.bin --interval 30 --recursive
+```
+
+Press Ctrl-C to stop. The watcher finishes any file currently in progress before exiting.
+
+**How it works:**
+- Scans the watch directory every `--interval` seconds for new video files
+- Skips files whose output VTT already exists (re-run with `--reprocess` to override)
+- Waits until a file's size is stable for `--stability-wait` seconds before processing (handles files still being copied)
+- On failure, logs the file path to `.watch_errors` in the watch directory and skips it on future scans
+
+**Options:**
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `watch_dir` | *(required)* | Directory to monitor |
+| `--output-dir` | same as video | Where to write VTT files |
+| `--extensions` | `mp4,mov,mkv,avi,webm` | Comma-separated file extensions to watch |
+| `--interval` | `10` | Seconds between directory scans |
+| `--stability-wait` | `3` | Seconds a file's size must be stable before processing |
+| `--recursive` | off | Also watch subdirectories |
+| `--reprocess` | off | Reprocess files even if output VTT already exists or previously errored |
+| `--model`, `--whisper`, `--max-chars`, etc. | *(same as caption.py)* | Passed through to caption.py |
+
+All `caption.py` options are supported and pass-through directly. `watch_dir` and all watch settings can also be set in `.captionrc` — see [Configuration](#configuration).
+
 ### `vtt_fixer.py` — reflow only
 
 If you already have a word-level VTT file from whisper.cpp, you can run the reflow step directly:
@@ -177,6 +210,19 @@ cp .captionrc.example .captionrc
 ```
 
 Then edit `.captionrc` with your paths. CLI flags always override config values. The `.captionrc` file is gitignored so it won't be committed.
+
+`watch.py` reads both the `[caption]` section (for caption defaults) and an optional `[watch]` section:
+
+```ini
+[watch]
+watch_dir      = ~/inbox
+output_dir     = ~/captions
+extensions     = mp4,mov,mkv,avi,webm
+interval       = 10
+stability_wait = 3
+recursive      = false
+reprocess      = false
+```
 
 ## samples/
 

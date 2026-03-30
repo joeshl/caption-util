@@ -10,3 +10,12 @@ transcript          = false
 # translation_model  = ~/models/opus-mt-en-{lang}
 # source_language    = en
 # keep_words         = keep.txt
+
+[watch]
+# watch_dir      = ~/inbox
+# output_dir     = ~/captions
+# extensions     = mp4,mov,mkv,avi,webm
+# interval       = 10
+# stability_wait = 3
+# recursive      = false
+# reprocess      = false
