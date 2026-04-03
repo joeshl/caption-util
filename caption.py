@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,8 @@ from pathlib import Path
 import vtt_fixer
 
 CONFIG_FILE = ".captionrc"
+
+_LANG_TAG_RE = re.compile(r'_[a-z]{2,3}(-[A-Z]{2,3})?$')
 
 
 def load_config() -> configparser.SectionProxy | dict:
@@ -131,10 +134,11 @@ def main() -> None:
     args.model = str(Path(args.model).expanduser())
 
     stem = input_path.stem
+    clean_stem = _LANG_TAG_RE.sub("", stem)  # strip any existing lang tag
     if args.output:
         output_path = Path(args.output)
     elif args.lang_tag:
-        output_path = input_path.with_name(f"{stem}_{args.source_language}.vtt")
+        output_path = input_path.with_name(f"{clean_stem}_{args.source_language}.vtt")
     else:
         output_path = input_path.with_suffix(".vtt")
     work_dir = output_path.parent
@@ -209,7 +213,7 @@ def main() -> None:
                     keep_words=keep_words)
                 cues = vtt_fixer.reflow(translated, max_chars=args.max_chars, max_lines=args.max_lines)
                 if args.lang_tag:
-                    out_path = output_path.parent / f"{stem}_{lang}.vtt"
+                    out_path = output_path.parent / f"{clean_stem}_{lang}.vtt"
                 else:
                     out_path = vtt_fixer._lang_output_path(str(output_path), lang)
                 out_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")
