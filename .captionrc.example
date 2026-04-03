@@ -6,7 +6,8 @@ max_lines  = 2
 dict                = replacements.csv
 dict_case_sensitive = false
 transcript          = false
-# translate          = es fr
+# source_language    = en-US    ; used as filename tag when lang_tag = true
+# lang_tag           = false    ; append _<lang> to output filenames (e.g. video_en-US.vtt)
+# translate          = es-MX fr-FR
 # translation_model  = ~/models/opus-mt-en-{lang}
-# source_language    = en
 # keep_words         = keep.txt

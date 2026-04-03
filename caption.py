@@ -104,6 +104,12 @@ def main() -> None:
         default=cfg.get("source_language", "en"),
         help="Source language code for translation (default: en).")
     parser.add_argument(
+        "--lang-tag",
+        action="store_true",
+        default=cfg.get("lang_tag", "").lower() in ("1", "true", "yes"),
+        help="Append language tag to auto-derived output filenames (e.g. video_en-US.vtt).",
+    )
+    parser.add_argument(
         "--keep-words",
         metavar="FILE",
         default=cfg.get("keep_words"),
@@ -124,9 +130,14 @@ def main() -> None:
 
     args.model = str(Path(args.model).expanduser())
 
-    output_path = Path(args.output) if args.output else input_path.with_suffix(".vtt")
-    work_dir = output_path.parent
     stem = input_path.stem
+    if args.output:
+        output_path = Path(args.output)
+    elif args.lang_tag:
+        output_path = input_path.with_name(f"{stem}_{args.source_language}.vtt")
+    else:
+        output_path = input_path.with_suffix(".vtt")
+    work_dir = output_path.parent
 
     wav_path = work_dir / f"{stem}.wav"
     raw_vtt_base = work_dir / f"{stem}_raw"
@@ -185,10 +196,10 @@ def main() -> None:
                 "Use with caution.",
                 file=sys.stderr,
             )
-            base = str(output_path)
             keep_words = vtt_fixer.load_keep_words(args.keep_words) if args.keep_words else None
             for lang in args.translate:
-                model_path = str(Path(args.translation_model.format(lang=lang)).expanduser())
+                model_lang = lang.split("-")[0]
+                model_path = str(Path(args.translation_model.format(lang=model_lang)).expanduser())
                 print(f"[translate] loading model for {lang} from {model_path}…", flush=True)
                 translator, sp_source, sp_target = vtt_fixer.load_translation_model(model_path)
                 print(f"[translate] translating to {lang}…", flush=True)
@@ -197,7 +208,10 @@ def main() -> None:
                     source_language=args.source_language, target_language=lang,
                     keep_words=keep_words)
                 cues = vtt_fixer.reflow(translated, max_chars=args.max_chars, max_lines=args.max_lines)
-                out_path = vtt_fixer._lang_output_path(base, lang)
+                if args.lang_tag:
+                    out_path = output_path.parent / f"{stem}_{lang}.vtt"
+                else:
+                    out_path = vtt_fixer._lang_output_path(str(output_path), lang)
                 out_path.write_text(vtt_fixer.serialize_vtt(cues), encoding="utf-8")
                 print(f"[done] captions written to {out_path}")
                 if args.transcript:
