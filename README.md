@@ -70,6 +70,17 @@ python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
   --translate es fr \
   --translation-model ~/models/opus-mt-en-{lang}
 # Writes: video.es.vtt  video.fr.vtt
+
+# With language tags on output filenames (locale codes supported)
+python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
+  --source-language en-US --lang-tag
+# Writes: video_en-US.vtt
+
+python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
+  --source-language en-US --lang-tag \
+  --translate es-MX fr-FR \
+  --translation-model ~/models/opus-mt-en-{lang}
+# Writes: video_en-US.vtt  video_es-MX.vtt  video_fr-FR.vtt
 ```
 
 **Options:**
@@ -83,9 +94,10 @@ python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
 | `--max-lines` | `2` | Max lines per caption cue |
 | `--dict` | — | Two-column CSV of word replacements |
 | `--transcript` | off | Also write a plain-text transcript (`.txt`) |
-| `--translate` | — | *(experimental)* Target language code(s), e.g. `es fr de` |
+| `--source-language` | `en` | Source language code; used as filename tag with `--lang-tag` |
+| `--lang-tag` | off | Append language tag to auto-derived output filenames (e.g. `video_en-US.vtt`) |
+| `--translate` | — | *(experimental)* Target language code(s), e.g. `es-MX fr-FR` |
 | `--translation-model` | — | *(experimental)* Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
-| `--source-language` | `en` | *(experimental)* Source language code |
 | `--keep-tmp` | off | Keep intermediate WAV and raw VTT files |
 
 ### `watch.py` — watch folder
@@ -157,7 +169,7 @@ python3 vtt_fixer.py input.vtt -o fixed.vtt \
 
 Translation uses [ctranslate2](https://github.com/OpenNMT/CTranslate2) with [Helsinki-NLP OPUS-MT](https://huggingface.co/Helsinki-NLP) models. Captions are grouped into sentences, each sentence is translated as a unit, and the translated words are retimed to span the same millisecond range as the original.
 
-A separate output file is written per target language (`output.es.vtt`, `output.fr.vtt`, etc.).
+A separate output file is written per target language. Without `--lang-tag`: `output.es.vtt`, `output.fr.vtt`, etc. With `--lang-tag` and locale codes: `output_es-MX.vtt`, `output_fr-FR.vtt`, etc.
 
 ### Setup (one-time)
 
