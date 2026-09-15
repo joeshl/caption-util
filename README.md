@@ -100,6 +100,18 @@ python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
 | `--translate` | — | *(experimental)* Target language code(s), e.g. `es-MX fr-FR` |
 | `--translation-model` | — | *(experimental)* Path pattern for OPUS-MT model dir (use `{lang}` as placeholder) |
 | `--keep-tmp` | off | Keep intermediate WAV and raw VTT files |
+| `--check` | off | Validate the environment (Python, ffmpeg, whisper, model, output dir) and exit |
+
+**Checking your setup:**
+
+```bash
+python3 caption.py --check
+python3 caption.py --check --model ~/models/ggml-base.en.bin -o ~/captions/out.vtt
+```
+
+Runs no pipeline steps — just reports `OK`/`FAILED` for each dependency and
+exits `0` if everything checks out, `1` otherwise. No `input` file is
+required with `--check`.
 
 ### `watch.py` — watch folder
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import os
 import re
 import shutil
 import subprocess
@@ -31,8 +32,8 @@ def load_config() -> configparser.SectionProxy | dict:
     return cfg["caption"] if "caption" in cfg else {}
 
 
-def resolve_executable(label: str, configured: str, flag: str, key: str) -> str:
-    """Resolve a configured executable name/path to an actual path.
+def resolve_executable(configured: str) -> str | None:
+    """Resolve a configured executable name/path to an actual path, or None.
 
     Accepts either a path to an existing file or a bare command name to be
     looked up on PATH (handles .exe/PATHEXT on Windows via shutil.which).
@@ -40,13 +41,67 @@ def resolve_executable(label: str, configured: str, flag: str, key: str) -> str:
     expanded = Path(configured).expanduser()
     if expanded.is_file():
         return str(expanded)
-    found = shutil.which(configured)
-    if found:
-        return found
-    sys.exit(
-        f"Error: {label} not found: '{configured}'. "
-        f"Install it or set --{flag} / the '{key}' key in .captionrc."
-    )
+    return shutil.which(configured)
+
+
+def require_executable(label: str, configured: str, flag: str, key: str) -> str:
+    """Like resolve_executable, but exits with an actionable error if not found."""
+    resolved = resolve_executable(configured)
+    if resolved is None:
+        sys.exit(
+            f"Error: {label} not found: '{configured}'. "
+            f"Install it or set --{flag} / the '{key}' key in .captionrc."
+        )
+    return resolved
+
+
+def _check_environment(args) -> bool:
+    ok = True
+
+    if sys.version_info >= (3, 7):
+        print(f"[check] Python: OK ({sys.version.split()[0]})")
+    else:
+        print(f"[check] Python: FAILED (found {sys.version.split()[0]}, need 3.7+)")
+        ok = False
+
+    for label, configured, flag, key in [
+        ("ffmpeg", args.ffmpeg, "ffmpeg", "ffmpeg"),
+        ("whisper.cpp binary", args.whisper, "whisper", "whisper"),
+    ]:
+        resolved = resolve_executable(configured)
+        if resolved and os.access(resolved, os.X_OK):
+            print(f"[check] {label}: OK ({resolved})")
+        else:
+            print(
+                f"[check] {label}: FAILED (not found or not executable: '{configured}'; "
+                f"set --{flag} or '{key}' in .captionrc)"
+            )
+            ok = False
+
+    if not args.model:
+        print("[check] model file: FAILED (not configured; set --model or 'model' in .captionrc)")
+        ok = False
+    else:
+        model_path = Path(args.model).expanduser()
+        if model_path.is_file() and os.access(model_path, os.R_OK):
+            print(f"[check] model file: OK ({model_path})")
+        else:
+            print(f"[check] model file: FAILED (not found or unreadable: {model_path})")
+            ok = False
+
+    if args.output:
+        out_dir = Path(args.output).parent
+    elif args.input:
+        out_dir = Path(args.input).parent
+    else:
+        out_dir = Path.cwd()
+    if out_dir.is_dir() and os.access(out_dir, os.W_OK):
+        print(f"[check] output directory: OK ({out_dir.resolve()})")
+    else:
+        print(f"[check] output directory: FAILED (not writable: {out_dir})")
+        ok = False
+
+    return ok
 
 
 def run(cmd: list[str], label: str) -> None:
@@ -63,10 +118,16 @@ def main() -> None:
         description="Convert a video file to display-quality WebVTT captions.",
         epilog=f"Defaults can be set in ./{CONFIG_FILE} under a [caption] section.",
     )
-    parser.add_argument("input", help="Input video file (e.g. video.mp4)")
+    parser.add_argument("input", nargs="?", help="Input video file (e.g. video.mp4)")
     parser.add_argument(
         "-o", "--output",
         help="Output VTT file path (default: <input>.vtt)",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate the environment (Python, ffmpeg, whisper, model, output "
+             "directory) and exit without processing input",
     )
     parser.add_argument(
         "--whisper",
@@ -145,6 +206,12 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.check:
+        sys.exit(0 if _check_environment(args) else 1)
+
+    if not args.input:
+        parser.error("input is required (or use --check to validate the environment)")
+
     if not args.model:
         parser.error("--model is required (or set 'model' in .captionrc)")
 
@@ -159,8 +226,8 @@ def main() -> None:
     if not Path(args.model).is_file():
         sys.exit(f"Error: model file not found: {args.model}")
 
-    ffmpeg_path = resolve_executable("ffmpeg", args.ffmpeg, "ffmpeg", "ffmpeg")
-    whisper_path = resolve_executable("whisper.cpp binary", args.whisper, "whisper", "whisper")
+    ffmpeg_path = require_executable("ffmpeg", args.ffmpeg, "ffmpeg", "ffmpeg")
+    whisper_path = require_executable("whisper.cpp binary", args.whisper, "whisper", "whisper")
 
     stem = input_path.stem
     clean_stem = _LANG_TAG_RE.sub("", stem)  # strip any existing lang tag
