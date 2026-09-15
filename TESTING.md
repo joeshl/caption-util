@@ -35,5 +35,7 @@ pytest tests/ --cov=vtt_fixer --cov-report=term-missing
 timestamp helpers, VTT parser, word replacements, `pack_line`, `reflow`,
 `serialize_vtt`, `serialize_transcript`, and a round-trip integration test.
 
-`caption.py` is not tested here because it orchestrates external binaries
-(ffmpeg, whisper.cpp) that require heavy mocking.
+`tests/test_caption.py` covers `resolve_executable()`, the only pure logic in
+`caption.py`. The rest of `caption.py` is not tested here because it
+orchestrates external binaries (ffmpeg, whisper.cpp) that require heavy
+mocking.

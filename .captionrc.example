@@ -1,5 +1,6 @@
 [caption]
 whisper   = whisper-cli
+ffmpeg    = ffmpeg
 model     = ~/models/ggml-base.en.bin
 max_chars  = 50
 max_lines  = 2

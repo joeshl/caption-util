@@ -89,6 +89,7 @@ python3 caption.py video.mp4 --model ~/models/ggml-large.bin \
 |------|---------|-------------|
 | `--model` | *(required)* | Path to whisper.cpp model file (`.bin`) |
 | `--whisper` | `whisper-cli` | Path to whisper.cpp binary |
+| `--ffmpeg` | `ffmpeg` | Path to ffmpeg binary (discovered on PATH if just a name) |
 | `-o / --output` | `<input>.vtt` | Output VTT file path |
 | `--max-chars` | `50` | Max characters per caption line |
 | `--max-lines` | `2` | Max lines per caption cue |

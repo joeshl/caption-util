@@ -103,6 +103,8 @@ def _build_cmd(video_path, args):
 
     if args.whisper:
         cmd += ["--whisper", args.whisper]
+    if args.ffmpeg:
+        cmd += ["--ffmpeg", args.ffmpeg]
 
     cmd += ["--max-chars", str(args.max_chars)]
     cmd += ["--max-lines", str(args.max_lines)]
@@ -276,6 +278,12 @@ def _parse_args():
         default=caption_cfg.get("whisper"),
         metavar="PATH",
         help="Path to whisper.cpp binary (default: whisper-cli)",
+    )
+    parser.add_argument(
+        "--ffmpeg",
+        default=caption_cfg.get("ffmpeg"),
+        metavar="PATH",
+        help="Path to ffmpeg binary (default: ffmpeg, discovered on PATH)",
     )
     parser.add_argument(
         "--max-chars",

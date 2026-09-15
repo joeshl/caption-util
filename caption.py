@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import configparser
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -28,6 +29,24 @@ def load_config() -> configparser.SectionProxy | dict:
     cfg = configparser.ConfigParser()
     cfg.read(CONFIG_FILE)
     return cfg["caption"] if "caption" in cfg else {}
+
+
+def resolve_executable(label: str, configured: str, flag: str, key: str) -> str:
+    """Resolve a configured executable name/path to an actual path.
+
+    Accepts either a path to an existing file or a bare command name to be
+    looked up on PATH (handles .exe/PATHEXT on Windows via shutil.which).
+    """
+    expanded = Path(configured).expanduser()
+    if expanded.is_file():
+        return str(expanded)
+    found = shutil.which(configured)
+    if found:
+        return found
+    sys.exit(
+        f"Error: {label} not found: '{configured}'. "
+        f"Install it or set --{flag} / the '{key}' key in .captionrc."
+    )
 
 
 def run(cmd: list[str], label: str) -> None:
@@ -53,6 +72,11 @@ def main() -> None:
         "--whisper",
         default=cfg.get("whisper", "whisper-cli"),
         help="Path to whisper.cpp binary (default: whisper-cli)",
+    )
+    parser.add_argument(
+        "--ffmpeg",
+        default=cfg.get("ffmpeg", "ffmpeg"),
+        help="Path to ffmpeg binary (default: ffmpeg, discovered on PATH)",
     )
     parser.add_argument(
         "--model",
@@ -132,6 +156,11 @@ def main() -> None:
         sys.exit(f"Error: input file not found: {input_path}")
 
     args.model = str(Path(args.model).expanduser())
+    if not Path(args.model).is_file():
+        sys.exit(f"Error: model file not found: {args.model}")
+
+    ffmpeg_path = resolve_executable("ffmpeg", args.ffmpeg, "ffmpeg", "ffmpeg")
+    whisper_path = resolve_executable("whisper.cpp binary", args.whisper, "whisper", "whisper")
 
     stem = input_path.stem
     clean_stem = _LANG_TAG_RE.sub("", stem)  # strip any existing lang tag
@@ -150,7 +179,7 @@ def main() -> None:
     try:
         # Step 1: convert video to 16 kHz mono WAV for whisper.cpp
         run([
-            "ffmpeg", "-y",
+            ffmpeg_path, "-y",
             "-i", str(input_path),
             "-ar", "16000",
             "-ac", "1",
@@ -160,7 +189,7 @@ def main() -> None:
 
         # Step 2: transcribe with whisper.cpp, one word per cue
         run([
-            args.whisper,
+            whisper_path,
             "--model", args.model,
             "--file", str(wav_path),
             "--output-vtt",

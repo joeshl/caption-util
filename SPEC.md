@@ -273,7 +273,7 @@ Input file opened with `encoding="utf-8-sig"`.
 ## CLI — `caption.py`
 
 ```
-usage: caption.py [-h] [-o OUTPUT] [--whisper PATH] [--model PATH]
+usage: caption.py [-h] [-o OUTPUT] [--whisper PATH] [--ffmpeg PATH] [--model PATH]
                   [--max-chars N] [--max-lines N] [--dict CSV]
                   [--dict-case-sensitive] [--transcript] [--keep-tmp]
                   [--translate LANG ...] [--translation-model PATTERN]
@@ -282,9 +282,16 @@ usage: caption.py [-h] [-o OUTPUT] [--whisper PATH] [--model PATH]
 ```
 
 **Pipeline:**
-1. `ffmpeg -y -i <input> -ar 16000 -ac 1 -c:a pcm_s16le <stem>.wav` → 16 kHz mono WAV
+1. `<ffmpeg> -y -i <input> -ar 16000 -ac 1 -c:a pcm_s16le <stem>.wav` → 16 kHz mono WAV
 2. `<whisper> --model <model> --file <wav> --output-vtt --max-len 1 --split-on-word --output-file <stem>_raw` → `<stem>_raw.vtt`
 3. Parse + reflow via `vtt_fixer` → write output VTT(s) and optional transcript(s)
+
+**Executable discovery:** `--ffmpeg` and `--whisper` each accept either a path to
+an existing file or a bare command name to resolve via `shutil.which()` (PATH
+lookup, `.exe`/`PATHEXT`-aware on Windows). Before the pipeline runs, both
+executables and the model file (`Path.is_file()`) are validated; a missing
+dependency raises a clear `sys.exit()` error naming the flag/config key to set,
+instead of failing partway through the pipeline.
 
 Intermediate files (`<stem>.wav`, `<stem>_raw.vtt`) are deleted after completion unless `--keep-tmp` is set. Deletion uses `unlink(missing_ok=True)` in a `finally` block.
 
@@ -294,6 +301,7 @@ Intermediate files (`<stem>.wav`, `<stem>_raw.vtt`) are deleted after completion
 |---|---|---|
 | `model` | `--model` | (required) |
 | `whisper` | `--whisper` | `whisper-cli` |
+| `ffmpeg` | `--ffmpeg` | `ffmpeg` |
 | `max_chars` | `--max-chars` | 50 |
 | `max_lines` | `--max-lines` | 2 |
 | `dict` | `--dict` | None |
