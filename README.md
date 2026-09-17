@@ -197,11 +197,30 @@ python3 -m venv .venv
 .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
 ```
 
+On Windows (PowerShell), use `python` and `.venv\Scripts\pip` instead:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+
+# Also install these for the one-time model conversion step below:
+.venv\Scripts\pip install transformers
+.venv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
+
 Then activate the environment before running scripts:
 
 ```bash
 source .venv/bin/activate
 ```
+
+On Windows (PowerShell):
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+> **Note:** If PowerShell blocks the activation script with an execution-policy error, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` first (applies only to the current window).
 
 **Download and convert a model** for each target language (two steps):
 
@@ -225,6 +244,77 @@ Use `ct2-transformers-converter` (not `ct2-opus-mt-converter`) — the Helsinki-
 models on HuggingFace are in MarianMT/transformers format, not the original OPUS-MT format. Browse available language pairs at [Helsinki-NLP on HuggingFace](https://huggingface.co/Helsinki-NLP) — search `opus-mt-en-XX` for the language code you want.
 
 The `{lang}` placeholder in `--translation-model` is substituted per language, so one pattern covers all targets as long as the model directories follow the `opus-mt-en-{lang}` naming convention.
+
+## Setup (Windows)
+
+### 1. Install dependencies
+
+**Python 3.7+** — install from [python.org](https://www.python.org/downloads/) (check "Add python.exe to PATH" during setup) or via winget:
+
+```powershell
+winget install Python.Python.3.12
+```
+
+**ffmpeg:**
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+> **Note:** Open a new terminal after installing so the updated `PATH` takes effect.
+
+**whisper.cpp:** there's no package manager install for Windows. Download a prebuilt binary from the [whisper.cpp Releases page](https://github.com/ggerganov/whisper.cpp/releases). Plain version tags (e.g. `v1.9.4`) are source-only — look for one of the CI "nightly" build tags instead, which attach actual Windows zips (e.g. `whisper-bin-x64.zip` for a plain CPU build; BLAS/CUDA variants are also available). Extract the zip and note the folder containing `whisper-cli.exe` — either add that folder to `PATH`, or pass the full path via `--whisper`.
+
+### 2. Download a Whisper model
+
+Models live in a directory of your choice (e.g. `~\models`). Larger models are more accurate but slower. The `base.en` model is a good starting point:
+
+```powershell
+mkdir ~\models
+curl.exe -L -o ~\models\ggml-base.en.bin `
+  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
+```
+
+> **Note:** PowerShell aliases `curl` to `Invoke-WebRequest`, which doesn't accept `-L -o` the same way. Call `curl.exe` explicitly (Windows 10/11 ship a real curl binary), or use `Invoke-WebRequest -Uri ... -OutFile ...` instead.
+
+Other available English models: `ggml-tiny.en.bin` (\~75 MB, fastest), `ggml-small.en.bin` (\~466 MB), `ggml-medium.en.bin` (\~1.5 GB), `ggml-large-v3-turbo.bin` (\~1.5 GB, fast and accurate), `ggml-large-v3.bin` (\~3 GB, most accurate). Swap the filename in the URL above.
+
+### 3. Clone this repo
+
+```powershell
+git clone https://github.com/joeshl/caption-util.git
+cd caption-util
+```
+
+No additional Python packages are needed for basic captioning. A virtual environment is only required if you want [translation support](#translation-experimental).
+
+**Usage:**
+
+```powershell
+python caption.py video.mp4 --model ~\models\ggml-base.en.bin
+python caption.py video.mp4 --model ~\models\ggml-base.en.bin -o captions.vtt
+python caption.py video.mp4 --model ~\models\ggml-base.en.bin --whisper C:\whisper\whisper-cli.exe
+
+# With translation
+python caption.py video.mp4 --model ~\models\ggml-large.bin `
+  --translate es fr `
+  --translation-model ~\models\opus-mt-en-{lang}
+# Writes: video.es.vtt  video.fr.vtt
+
+# With language tags on output filenames (locale codes supported)
+python caption.py video.mp4 --model ~\models\ggml-large.bin `
+  --source-language en-US --lang-tag
+# Writes: video_en-US.vtt
+```
+
+Same flags as the macOS section above — see the [Options table](#options) and [`watch.py`](#watchpy--watch-folder) / [`vtt_fixer.py`](#vtt_fixerpy--reflow-only) sections for the full reference; nothing differs on Windows beyond the commands shown here.
+
+**Checking your setup:**
+
+```powershell
+python caption.py --check
+python caption.py --check --model ~\models\ggml-base.en.bin -o ~\captions\out.vtt
+```
 
 ## Configuration
 
