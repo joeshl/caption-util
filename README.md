@@ -271,7 +271,7 @@ Models live in a directory of your choice (e.g. `~\models`). Larger models are m
 
 ```powershell
 mkdir ~\models
-curl.exe -L -o ~\models\ggml-base.en.bin `
+curl.exe -L -o $HOME\models\ggml-base.en.bin `
   "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
 ```
 
